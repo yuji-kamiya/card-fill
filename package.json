@@ -1,0 +1,33 @@
+{
+  "name": "card-fill",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chrome/Edge extension that fills your saved card into checkout forms browser autofill can't handle, using Claude to identify the fields.",
+  "license": "MIT",
+  "author": "yuji-kamiya",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yuji-kamiya/card-fill.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "package": "node build.mjs --package",
+    "build:test": "node build.mjs --test",
+    "icons": "node scripts/render-icons.mjs",
+    "test": "node --test \"test/unit/**/*.test.mjs\" && node build.mjs --test && node --test --test-concurrency=1 \"test/browser/**/*.test.mjs\"",
+    "test:unit": "node --test \"test/unit/**/*.test.mjs\"",
+    "store-assets": "node scripts/render-store-assets.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.2",
+    "playwright": "^1.48.2"
+  }
+}

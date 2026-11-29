@@ -1,0 +1,197 @@
+// collectFields / fillFields run inside the page; test them on a real DOM.
+import { describe, it, before, after } from "node:test";
+import assert from "node:assert/strict";
+import { collectFields, fillFields } from "../../src/page-functions.js";
+import { buildFillItems } from "../../src/planner.js";
+import { openPage, callInPage } from "./helpers.mjs";
+
+const TOKEN = "run1";
+const CARD = { number: "4111111111111111", expMonth: 3, expYear: 2026, cvc: "123", name: "TARO YAMADA" };
+
+/** Collects, applies `plan` ({ name, role, part_index }) the way background does, fills. */
+async function fillWithPlan(page, plan, card = CARD) {
+  const { fields: described } = await callInPage(page, collectFields, TOKEN);
+  const fields = described.map((f) => ({ ...f, field_id: f.localId, frameId: 0 }));
+  const assignments = plan.map(({ name, ...a }) => ({ field_id: fields.find((f) => f.name === name).field_id, ...a }));
+  const items = buildFillItems(assignments, card, new Map(fields.map((f) => [f.field_id, f])));
+  return callInPage(page, fillFields, TOKEN, items.map(({ frameId, ...item }) => item));
+}
+const valuesOf = (page) => page.evaluate(() =>
+  Object.fromEntries([...document.querySelectorAll("input, select")].map((e) => [e.name, e.value])));
+const SPLIT_PLAN = [
+  ...["cn1", "cn2", "cn3", "cn4"].map((name, i) => ({ name, role: "cc_number_part", part_index: i + 1 })),
+  { name: "em", role: "exp_month", part_index: 0 },
+  { name: "ey", role: "exp_year", part_index: 0 },
+  { name: "sc", role: "cvc", part_index: 0 },
+];
+
+describe("collectFields", () => {
+  let page, close;
+  const collect = () => callInPage(page, collectFields, TOKEN);
+  const byName = async (name) => (await collect()).fields.find((f) => f.name === name);
+  before(async () => ({ page, close } = await openPage("https://shop.example.com/checkout")));
+  after(() => close());
+
+  it("describes a field by its table-row heading and the text around it", async () => {
+    const cn2 = await byName("cn2");
+    assert.equal(cn2.rowLabel, "カード番号");
+    assert.equal(cn2.maxLength, 4);
+    assert.equal(cn2.textBefore, "-");
+    assert.equal(cn2.textAfter, "-");
+  });
+
+  it("lists select options as value|text", async () => {
+    const ey = await byName("ey");
+    assert.equal(ey.textBefore, "/20");
+    assert.deepEqual(ey.options, ["2025|25", "2026|26", "2029|29"]);
+  });
+
+  it("reads <label>, aria-labelledby and definition-list headings", async () => {
+    await page.evaluate(() => document.body.insertAdjacentHTML("beforeend", `
+      <label for="lab">Name on card</label><input id="lab" name="lab">
+      <span id="hint">Security code</span><input name="aria" aria-labelledby="hint">
+      <dl><dt>有効期限</dt><dd><input name="dd"></dd></dl>`));
+    assert.deepEqual((await byName("lab")).labels, ["Name on card"]);
+    assert.deepEqual((await byName("aria")).labels, ["Security code"]);
+    assert.equal((await byName("dd")).rowLabel, "有効期限");
+  });
+
+  it("leaves out empty properties to keep the prompt small", async () => {
+    const sc = await byName("sc");
+    assert.ok(!("placeholder" in sc) && !("labels" in sc) && !("ariaLabel" in sc));
+  });
+
+  it("reports the frame's host and whether it is https", async () => {
+    const { host, secure } = await collect();
+    assert.equal(host, "shop.example.com");
+    assert.equal(secure, true);
+  });
+
+  for (const [what, markup] of [
+    ["pushed off-screen", '<input name="hidden1" style="position:absolute;left:-9999px;width:200px">'],
+    ["inside a see-through parent", '<div style="opacity:0"><input name="hidden2"></div>'],
+    ["inside an invisible parent", '<div style="visibility:hidden"><input name="hidden3"></div>'],
+    ["shrunk to a dot", '<input name="hidden4" style="width:1px;height:1px;padding:0;border:0">'],
+    ["disabled", '<input name="hidden5" disabled>'],
+    ["read-only", '<input name="hidden6" readonly>'],
+  ]) {
+    it(`skips a field that is ${what}`, async () => {
+      await page.evaluate((m) => document.body.insertAdjacentHTML("beforeend", m), markup);
+      const names = (await collect()).fields.map((f) => f.name);
+      assert.ok(!names.some((n) => n.startsWith("hidden")), names.join(","));
+    });
+  }
+
+  it("skips Card Fill's own form", async () => {
+    await page.evaluate(() => document.body.insertAdjacentHTML("beforeend",
+      '<div id="ccfill-overlay"><input name="cardnumber" autocomplete="cc-number"></div>'));
+    assert.ok(!(await collect()).fields.some((f) => f.name === "cardnumber"));
+  });
+
+  it("leaves no trace in the page's DOM", async () => {
+    const before = await page.content();
+    await collect();
+    assert.equal(await page.content(), before);
+  });
+});
+
+describe("fillFields", () => {
+  const withShop = async (body, test) => {
+    const { page, close } = await openPage("https://shop.example.com/checkout", body);
+    try {
+      await test(page);
+    } finally {
+      await close();
+    }
+  };
+
+  it("fills split boxes, picks the 2-digit year option, and leaves other fields alone", () => withShop(undefined, async (page) => {
+    const results = await fillWithPlan(page, SPLIT_PLAN);
+    assert.ok(results.every((r) => r.ok), JSON.stringify(results));
+    assert.deepEqual(await valuesOf(page), {
+      q: "", cn1: "4111", cn2: "1111", cn3: "1111", cn4: "1111", em: "03", ey: "2026", sc: "123", pay: "1回", trap: "",
+    });
+  }));
+
+  it("picks month and year options by their text when the values don't say", () => withShop(`
+    <select name="m"><option value="a">--</option><option value="b">3月</option></select>
+    <select name="y"><option value="x">2026年</option></select>`, async (page) => {
+    await fillWithPlan(page, [{ name: "m", role: "exp_month", part_index: 0 }, { name: "y", role: "exp_year", part_index: 0 }]);
+    assert.deepEqual(await valuesOf(page), { m: "b", y: "x" });
+  }));
+
+  it("writes a 2- or 4-digit year into text fields as the field asks", () => withShop(`
+    <input name="y2" maxlength="2"><input name="yy" placeholder="YY"><input name="y4">`, async (page) => {
+    await fillWithPlan(page, ["y2", "yy", "y4"].map((name) => ({ name, role: "exp_year", part_index: 0 })));
+    assert.deepEqual(await valuesOf(page), { y2: "26", yy: "26", y4: "2026" });
+  }));
+
+  it("drops the slash from MM/YY in a 4-character box", () => withShop('<input name="exp" maxlength="4">', async (page) => {
+    await fillWithPlan(page, [{ name: "exp", role: "exp_mmyy", part_index: 0 }]);
+    assert.equal((await valuesOf(page)).exp, "0326");
+  }));
+
+  it("reports a value that doesn't fit instead of cutting it short", () => withShop('<input name="n" maxlength="12">', async (page) => {
+    const [result] = await fillWithPlan(page, [{ name: "n", role: "cc_number", part_index: 0 }]);
+    assert.deepEqual(result, { localId: "0", role: "cc_number", ok: false, reason: "too long" });
+    assert.equal((await valuesOf(page)).n, "");
+  }));
+
+  it("reports a select with no matching option", () => withShop('<select name="y"><option>2020</option></select>', async (page) => {
+    const [result] = await fillWithPlan(page, [{ name: "y", role: "exp_year", part_index: 0 }]);
+    assert.equal(result.reason, "no matching option");
+  }));
+
+  const NUMBER_ITEM = { localId: "0", role: "cc_number", value: "4111111111111111" };
+
+  it("fills the element it collected, even if the page then adds a look-alike in front", () => withShop('<input name="n">', async (page) => {
+    await callInPage(page, collectFields, TOKEN);
+    await page.evaluate(() => document.body.insertAdjacentHTML("afterbegin", '<input name="decoy">'));
+    const [result] = await callInPage(page, fillFields, TOKEN, [NUMBER_ITEM]);
+    assert.ok(result.ok);
+    assert.deepEqual(await valuesOf(page), { decoy: "", n: "4111111111111111" });
+  }));
+
+  it("fills nothing for a run it didn't collect", () => withShop('<input name="n">', async (page) => {
+    await callInPage(page, collectFields, TOKEN);
+    const [result] = await callInPage(page, fillFields, "forged", [NUMBER_ITEM]);
+    assert.equal(result.reason, "not found");
+    assert.equal((await valuesOf(page)).n, "");
+  }));
+
+  it("fills nothing into a field the page has since removed or hidden", () => withShop('<input name="a"><input name="b">', async (page) => {
+    await callInPage(page, collectFields, TOKEN);
+    await page.evaluate(() => {
+      document.querySelector("[name=a]").remove();
+      document.querySelector("[name=b]").style.opacity = "0";
+    });
+    const results = await callInPage(page, fillFields, TOKEN, [NUMBER_ITEM, { ...NUMBER_ITEM, localId: "1" }]);
+    assert.deepEqual(results.map((r) => r.reason), ["not found", "hidden or disabled"]);
+  }));
+
+  it("reports an empty value (such as a CVC that wasn't entered) instead of filling it", () => withShop('<input name="sc">', async (page) => {
+    const [result] = await fillWithPlan(page, [{ name: "sc", role: "cvc", part_index: 0 }], { ...CARD, cvc: "" });
+    assert.deepEqual(result, { localId: "0", role: "cvc", ok: false, reason: "empty" });
+  }));
+
+  it("lets frameworks see the change through input and change events", () => withShop('<input name="n">', async (page) => {
+    await page.evaluate(() => {
+      window.seen = [];
+      const n = document.querySelector("[name=n]");
+      for (const type of ["input", "change"]) n.addEventListener(type, () => window.seen.push(type));
+    });
+    await fillWithPlan(page, [{ name: "n", role: "cc_number", part_index: 0 }]);
+    assert.deepEqual(await page.evaluate(() => window.seen), ["input", "change"]);
+  }));
+
+  it("refuses to put card data into an http page", async () => {
+    const { page, close } = await openPage("http://shop.example.com/checkout");
+    try {
+      const results = await fillWithPlan(page, SPLIT_PLAN);
+      assert.ok(results.every((r) => !r.ok && r.reason === "insecure"));
+      assert.equal((await valuesOf(page)).cn1, "");
+    } finally {
+      await close();
+    }
+  });
+});

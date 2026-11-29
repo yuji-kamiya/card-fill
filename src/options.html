@@ -1,0 +1,85 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Card Fill</title>
+<link rel="icon" href="icons/icon32.png">
+<style>
+  :root {
+    --bg: #f4f7f5; --surface: #ffffff; --fg: #18201c; --muted: #66726b; --line: #d5ddd8; --field: #f5f8f6;
+    --accent: #237a51; --accent-fg: #ffffff; --focus: rgba(35, 122, 81, .28);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121714; --surface: #1b211e; --fg: #e6ece8; --muted: #98a59e; --line: #303a35; --field: #232b27;
+      --accent: #4cb985; --accent-fg: #0c1a12; --focus: rgba(76, 185, 133, .32);
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: start center; padding: 64px 16px;
+    background: var(--bg); color: var(--fg);
+    font: 14px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  }
+  .card {
+    width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--line);
+    border-radius: 14px; padding: 22px 24px 24px; display: grid; gap: 16px;
+  }
+  header { display: flex; align-items: center; gap: 10px; }
+  header img { width: 28px; height: 28px; }
+  h1 { font-size: 17px; font-weight: 600; margin: 0; }
+  .field { display: grid; gap: 5px; }
+  label { font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .02em; }
+  input {
+    height: 38px; padding: 0 12px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--field); color: var(--fg); font: inherit; outline: none;
+  }
+  input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); background: var(--surface); }
+  .label-row { display: flex; justify-content: space-between; align-items: baseline; }
+  a { color: var(--accent); font-size: 12px; font-weight: 600; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .switch { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--fg); font-weight: 400; letter-spacing: 0; cursor: pointer; }
+  .switch input { width: 34px; height: 20px; appearance: none; border-radius: 999px; background: var(--line); position: relative; cursor: pointer; flex: none; padding: 0; border: 0; }
+  .switch input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px rgba(0,0,0,.2); }
+  .switch input:checked { background: var(--accent); }
+  .switch input:checked::after { transform: translateX(14px); }
+  .switch input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: none; }
+  .row { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; }
+  .row .label { color: var(--fg); }
+  .row .value { display: flex; align-items: center; gap: 10px; }
+  kbd { font: 12px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; padding: 5px 7px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; background: var(--field); color: var(--fg); }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
+  .foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+  #saved { color: var(--accent); font-weight: 600; opacity: 0; transition: opacity .2s; }
+  #saved.on { opacity: 1; }
+  button {
+    height: 38px; padding: 0 22px; border: 0; border-radius: 8px; cursor: pointer;
+    background: var(--accent); color: var(--accent-fg); font: inherit; font-weight: 600;
+  }
+  button:hover { filter: brightness(1.07); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+  <form class="card" id="form">
+    <header><img src="icons/icon48.png" alt=""><h1>Card Fill</h1></header>
+    <div class="field">
+      <div class="label-row"><label for="apiKey" data-i18n="optApiKey"></label><a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener" data-i18n="optGetKey"></a></div>
+      <input id="apiKey" type="password" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="model" data-i18n="optModel"></label>
+      <input id="model" autocomplete="off" spellcheck="false">
+    </div>
+    <label class="switch"><input type="checkbox" id="frames"><span data-i18n="optFrames"></span></label>
+    <div class="row">
+      <span class="label" data-i18n="optShortcut"></span>
+      <span class="value"><kbd id="shortcut"></kbd><a href="#" id="changeShortcut" data-i18n="optShortcutChange"></a></span>
+    </div>
+    <div class="foot"><span id="saved" data-i18n="optSaved"></span><button type="submit" data-i18n="optSave"></button></div>
+  </form>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+<!doctype html><html><body>
+<h3>カード情報を入力し、確定を押してください</h3>
+<input type="text" name="q" placeholder="サイト内検索">
+<table>
+<tr><th>カード番号</th><td><input name="cn1" size="4" maxlength="4">-<input name="cn2" size="4" maxlength="4">-<input name="cn3" size="4" maxlength="4">-<input name="cn4" size="4" maxlength="4"></td></tr>
+<tr><th>有効期限</th><td><select name="em"><option value="01">1</option><option value="02">2</option><option value="03">3</option><option value="04">4</option><option value="12">12</option></select>/20 <select name="ey"><option value="2025">25</option><option value="2026">26</option><option value="2029">29</option></select>(月 / 年)</td></tr>
+<tr><th>セキュリティコード</th><td><input name="sc" size="4"> セキュリティコード(半角数字)</td></tr>
+<tr><th>支払回数</th><td><select name="pay"><option>1回</option><option>3回</option></select></td></tr>
+</table>
+<input name="trap" style="position:absolute;left:-9999px;top:0;width:200px">
+</body></html>

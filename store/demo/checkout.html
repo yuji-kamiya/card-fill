@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>ご注文手続き | サンプルストア</title>
+<style>
+  body { margin: 0; font: 15px/1.6 "Noto Sans JP", "Hiragino Sans", "Meiryo", sans-serif; color: #333; background: #fff; }
+  header { border-bottom: 3px solid #5b8f3a; padding: 14px 40px; display: flex; align-items: center; gap: 12px; }
+  header b { font-size: 20px; color: #3d6b22; letter-spacing: .05em; }
+  header span { color: #888; font-size: 13px; }
+  .steps { display: flex; gap: 0; margin: 22px 40px; font-size: 13px; }
+  .steps div { padding: 6px 18px; background: #eee; color: #888; }
+  .steps .on { background: #5b8f3a; color: #fff; }
+  main { margin: 0 40px; max-width: 760px; }
+  h2 { font-size: 16px; margin: 18px 0 6px; }
+  .box { border: 1px solid #ccc; padding: 10px 14px; font-weight: bold; font-size: 17px; }
+  table { border-collapse: collapse; width: 100%; margin-top: 18px; }
+  th { width: 200px; background: #f1f7ee; text-align: left; padding: 22px 24px; border-bottom: 1px dotted #ccc; }
+  td { padding: 14px 24px; border-bottom: 1px dotted #ccc; }
+  input { width: 64px; height: 20px; border: 1px solid #999; border-radius: 2px; }
+  select { font-size: 13px; }
+  .sum { margin-top: 18px; display: flex; justify-content: space-between; align-items: center; }
+  .sum b { font-size: 20px; color: #b3261e; }
+  .btn { background: #e8792b; color: #fff; padding: 12px 48px; font-weight: bold; border-radius: 4px; }
+</style></head>
+<body>
+  <header><b>サンプルストア</b><span>ご注文手続き</span></header>
+  <div class="steps"><div>カート</div><div>お届け先</div><div class="on">お支払い</div><div>確認</div></div>
+  <main>
+    <h2>カード情報を入力し、確定を押してください</h2>
+    <div class="box">クレジットカード決済</div>
+    <table>
+      <tr><th>カード番号</th><td><input name="cn1" maxlength="4">-<input name="cn2" maxlength="4">-<input name="cn3" maxlength="4">-<input name="cn4" maxlength="4"></td></tr>
+      <tr><th>有効期限</th><td><select name="em"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select>/20 <select name="ey"><option>26</option><option>27</option><option>28</option><option>29</option><option>30</option></select>(月 / 年)</td></tr>
+      <tr><th>セキュリティコード</th><td><input name="sc" maxlength="4"> セキュリティコード(半角数字)</td></tr>
+      <tr><th>支払回数</th><td><select name="pay"><option>一括払い</option><option>分割払い</option></select></td></tr>
+    </table>
+    <div class="sum"><span>お支払い金額 <b>¥4,280</b></span><span class="btn">確定する</span></div>
+  </main>
+</body></html>

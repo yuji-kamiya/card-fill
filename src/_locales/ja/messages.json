@@ -1,0 +1,141 @@
+{
+  "extName": {
+    "message": "Card Fill"
+  },
+  "extDescription": {
+    "message": "自動入力が効かない決済フォーム(分割された番号欄など)に、保存済みカードを入力します。"
+  },
+  "actionTitle": {
+    "message": "Card Fill"
+  },
+  "cmdOpen": {
+    "message": "カード入力フォームを表示"
+  },
+  "cardNumber": {
+    "message": "カード番号"
+  },
+  "expiry": {
+    "message": "有効期限"
+  },
+  "expMonth": {
+    "message": "月"
+  },
+  "expYear": {
+    "message": "年"
+  },
+  "securityCode": {
+    "message": "セキュリティコード"
+  },
+  "cardholder": {
+    "message": "名義"
+  },
+  "remember": {
+    "message": "記憶する"
+  },
+  "fill": {
+    "message": "入力"
+  },
+  "busy": {
+    "message": "判定中"
+  },
+  "settings": {
+    "message": "設定"
+  },
+  "close": {
+    "message": "閉じる"
+  },
+  "notFilled": {
+    "message": "未入力: $FIELDS$",
+    "placeholders": {
+      "FIELDS": {
+        "content": "$1"
+      }
+    }
+  },
+  "listSep": {
+    "message": "、"
+  },
+  "roleExpMonth": {
+    "message": "有効期限(月)"
+  },
+  "roleExpYear": {
+    "message": "有効期限(年)"
+  },
+  "errNoKey": {
+    "message": "設定で API キーを入力してください"
+  },
+  "errNoRemembered": {
+    "message": "記憶したカードがありません"
+  },
+  "errNoTab": {
+    "message": "入力先のページが見つかりません"
+  },
+  "errNoFields": {
+    "message": "このページに入力欄がありません"
+  },
+  "errNoCardFields": {
+    "message": "カード欄が見つかりません"
+  },
+  "errNotSecure": {
+    "message": "https のページでのみ使えます"
+  },
+  "errJudge": {
+    "message": "このフォームを判定できませんでした"
+  },
+  "errKeyInvalid": {
+    "message": "API キーが無効です"
+  },
+  "errKeyDenied": {
+    "message": "この API キーではモデルを使えません"
+  },
+  "errModel": {
+    "message": "モデル名が正しくありません"
+  },
+  "errBusy": {
+    "message": "混み合っています。少し待って再度お試しください"
+  },
+  "errOffline": {
+    "message": "Anthropic に接続できません"
+  },
+  "errServer": {
+    "message": "Anthropic 側でエラーが起きています"
+  },
+  "errApi": {
+    "message": "API エラー ($STATUS$)",
+    "placeholders": {
+      "STATUS": {
+        "content": "$1"
+      }
+    }
+  },
+  "errGeneric": {
+    "message": "入力できませんでした"
+  },
+  "optApiKey": {
+    "message": "API キー"
+  },
+  "optGetKey": {
+    "message": "キーを取得"
+  },
+  "optModel": {
+    "message": "モデル"
+  },
+  "optFrames": {
+    "message": "外部決済サイトへの入力を許可"
+  },
+  "optShortcut": {
+    "message": "ショートカット"
+  },
+  "optShortcutNone": {
+    "message": "未設定"
+  },
+  "optShortcutChange": {
+    "message": "変更"
+  },
+  "optSave": {
+    "message": "保存"
+  },
+  "optSaved": {
+    "message": "保存しました"
+  }
+}

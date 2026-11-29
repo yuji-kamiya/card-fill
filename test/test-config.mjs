@@ -1,0 +1,12 @@
+// Settings shared by the build (test variant) and the browser tests.
+
+/** Port of the local mock Anthropic API (test/browser/mock-api.mjs). */
+export const MOCK_API_PORT = 47321;
+export const MOCK_API_BASE_URL = `http://127.0.0.1:${MOCK_API_PORT}`;
+
+/** Sites the test build may enter; everything else is treated as "no access". */
+export const TEST_HOST_PERMISSIONS = [
+  "https://shop.example.com/*",
+  "https://pay.example.net/*",
+  "http://plain.example.com/*",
+];
