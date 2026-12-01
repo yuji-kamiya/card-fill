@@ -1,8 +1,8 @@
 {
   "name": "card-fill",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
-  "description": "Chrome/Edge extension that fills your saved card into checkout forms browser autofill can't handle, using Claude to identify the fields.",
+  "description": "Chrome/Edge extension that fills your saved card into checkout forms browser autofill can't handle, using Anthropic's Claude or OpenAI's GPT to identify the fields.",
   "license": "MIT",
   "author": "yuji-kamiya",
   "repository": {
@@ -23,7 +23,8 @@
     "store-assets": "node scripts/render-store-assets.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.14.0"
+    "@anthropic-ai/sdk": "^1.14.0",
+    "openai": "^7.65.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

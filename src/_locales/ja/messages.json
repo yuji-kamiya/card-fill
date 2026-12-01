@@ -3,7 +3,7 @@
     "message": "Card Fill"
   },
   "extDescription": {
-    "message": "自動入力が効かない決済フォーム(分割された番号欄など)に、保存済みカードを入力します。"
+    "message": "分割された番号欄など、自動入力が効かない決済フォームに、保存済みのカードを入力します。"
   },
   "actionTitle": {
     "message": "Card Fill"
@@ -45,7 +45,7 @@
     "message": "閉じる"
   },
   "notFilled": {
-    "message": "未入力: $FIELDS$",
+    "message": "未入力：$FIELDS$",
     "placeholders": {
       "FIELDS": {
         "content": "$1"
@@ -56,13 +56,13 @@
     "message": "、"
   },
   "roleExpMonth": {
-    "message": "有効期限(月)"
+    "message": "有効期限の月"
   },
   "roleExpYear": {
-    "message": "有効期限(年)"
+    "message": "有効期限の年"
   },
   "errNoKey": {
-    "message": "設定で API キーを入力してください"
+    "message": "設定でAPIキーを入力してください"
   },
   "errNoRemembered": {
     "message": "記憶したカードがありません"
@@ -77,31 +77,41 @@
     "message": "カード欄が見つかりません"
   },
   "errNotSecure": {
-    "message": "https のページでのみ使えます"
+    "message": "httpsのページでのみご利用いただけます"
   },
   "errJudge": {
     "message": "このフォームを判定できませんでした"
   },
   "errKeyInvalid": {
-    "message": "API キーが無効です"
+    "message": "APIキーが無効です"
   },
   "errKeyDenied": {
-    "message": "この API キーではモデルを使えません"
+    "message": "このAPIキーではモデルを使えません"
   },
   "errModel": {
-    "message": "モデル名が正しくありません"
+    "message": "このモデルは使えません"
   },
   "errBusy": {
     "message": "混み合っています。少し待って再度お試しください"
   },
   "errOffline": {
-    "message": "Anthropic に接続できません"
+    "message": "$PROVIDER$に接続できません",
+    "placeholders": {
+      "PROVIDER": {
+        "content": "$1"
+      }
+    }
   },
   "errServer": {
-    "message": "Anthropic 側でエラーが起きています"
+    "message": "$PROVIDER$側でエラーが起きています",
+    "placeholders": {
+      "PROVIDER": {
+        "content": "$1"
+      }
+    }
   },
   "errApi": {
-    "message": "API エラー ($STATUS$)",
+    "message": "APIエラー：$STATUS$",
     "placeholders": {
       "STATUS": {
         "content": "$1"
@@ -112,7 +122,12 @@
     "message": "入力できませんでした"
   },
   "optApiKey": {
-    "message": "API キー"
+    "message": "$COMPANY$ APIキー",
+    "placeholders": {
+      "COMPANY": {
+        "content": "$1"
+      }
+    }
   },
   "optGetKey": {
     "message": "キーを取得"

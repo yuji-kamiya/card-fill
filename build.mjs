@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import { zipSync } from "fflate";
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { MOCK_API_BASE_URL, TEST_HOST_PERMISSIONS } from "./test/test-config.mjs";
+import { MOCK_API_BASE_URLS, TEST_HOST_PERMISSIONS } from "./test/test-config.mjs";
 
 const test = process.argv.includes("--test");
 const pack = process.argv.includes("--package");
@@ -24,8 +24,8 @@ await build({
   platform: "browser",
   target: "chrome121",
   minify: true,
-  // The test build talks to a local mock of the Anthropic API instead of the real one.
-  define: test ? { __TEST_API_BASE_URL__: JSON.stringify(MOCK_API_BASE_URL) } : {},
+  // The test build talks to a local mock of both APIs instead of the real ones.
+  define: test ? { __TEST_API_BASE_URLS__: JSON.stringify(MOCK_API_BASE_URLS) } : {},
   outfile: `${out}/background.js`,
 });
 
@@ -33,10 +33,13 @@ for (const file of ["overlay.js", "options.html", "options.js", "constants.js"])
 cpSync("src/_locales", `${out}/_locales`, { recursive: true });
 cpSync("src/icons", `${out}/icons`, { recursive: true, filter: (path) => !path.endsWith(".svg") });
 
-// The Anthropic SDK is bundled into background.js; ship its licence with it.
-writeFileSync(`${out}/THIRD_PARTY_NOTICES.txt`,
+// Both SDKs are bundled into background.js; ship their licences with them.
+writeFileSync(`${out}/THIRD_PARTY_NOTICES.txt`, [
   "This extension bundles the Anthropic TypeScript SDK (@anthropic-ai/sdk).\n\n" +
-  readFileSync("node_modules/@anthropic-ai/sdk/LICENSE", "utf8"));
+    readFileSync("node_modules/@anthropic-ai/sdk/LICENSE", "utf8"),
+  "This extension bundles the OpenAI Node.js SDK (openai).\n\n" +
+    readFileSync("node_modules/openai/LICENSE", "utf8"),
+].join("\n\n" + "-".repeat(72) + "\n\n"));
 
 // The version lives in package.json only.
 const manifest = { ...JSON.parse(readFileSync("src/manifest.json", "utf8")), version };

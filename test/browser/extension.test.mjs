@@ -1,8 +1,8 @@
-// The built extension (dist-test/) end to end, with Claude replaced by a local mock API.
+// The built extension (dist-test/) end to end, with the Anthropic and OpenAI APIs replaced by a local mock.
 import { describe, it, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { launchExtension, CHECKOUT_HTML } from "./helpers.mjs";
-import { startMockApi, messageWith, INVALID_KEY } from "./mock-api.mjs";
+import { startMockApi, messageWith, responseWith, apiOf, sentPage, MODEL_LISTS, INVALID_KEY } from "./mock-api.mjs";
 
 const SHOP = "https://shop.example.com/checkout";
 const HTTP_SHOP = "http://plain.example.com/checkout";
@@ -11,8 +11,9 @@ const TEST_CARD = { number: "4111111111111111", expMonth: 3, expYear: 2026, cvc:
 
 /** The mock's answer for the fixture: maps field names to roles via the request's ids. */
 const answerFor = (plan) => (request) => {
-  const { fields } = JSON.parse(request.messages[0].content);
-  return messageWith(plan.map(({ name, ...a }) => ({ field_id: fields.find((f) => f.name === name).field_id, ...a })));
+  const { fields } = sentPage(request);
+  const assignments = plan.map(({ name, ...a }) => ({ field_id: fields.find((f) => f.name === name).field_id, ...a }));
+  return apiOf(request) === "openai" ? responseWith(assignments) : messageWith(assignments);
 };
 const SPLIT_PLAN = [
   ...["cn1", "cn2", "cn3", "cn4"].map((name, i) => ({ name, role: "cc_number_part", part_index: i + 1 })),
@@ -24,7 +25,12 @@ const SPLIT_PLAN = [
 let api;
 before(async () => { api = await startMockApi(); });
 after(() => api.close());
-beforeEach(() => { api.requests.length = 0; api.replyWith(() => INVALID_KEY); });
+beforeEach(() => {
+  api.requests.length = 0;
+  api.listings.length = 0;
+  api.replyWith(() => INVALID_KEY);
+  api.listWith(() => INVALID_KEY);
+});
 
 describe("overlay", () => {
   let ext, shop;
@@ -77,14 +83,14 @@ describe("overlay", () => {
     await shop.fill("#ccfill-cvc", "123");
     await shop.check("#ccfill-remember");
     await submitAndWait();
-    assert.equal(await shop.textContent(overlay(".cf-msg")), "API キーが無効です");
+    assert.equal(await shop.textContent(overlay(".cf-msg")), "APIキーが無効です");
     assert.equal(await shop.inputValue('input[name="cn1"]'), "");
 
     // What went to Claude: field descriptions and the hostname, never the card.
     assert.equal(api.requests.length, 1);
     const sent = JSON.stringify(api.requests[0]);
     for (const secret of ["4111", "1111", '"123"']) assert.ok(!sent.includes(secret), `request contains ${secret}`);
-    assert.equal(JSON.parse(api.requests[0].messages[0].content).page_host, "shop.example.com");
+    assert.equal(sentPage(api.requests[0]).page_host, "shop.example.com");
   });
 
   it("fills the shop's split form and closes when every field went in", async () => {
@@ -119,7 +125,7 @@ describe("overlay", () => {
     await shop.fill("#ccfill-year", "2099"); // the fixture's year menu has no 2099
     api.replyWith(answerFor([{ name: "ey", role: "exp_year", part_index: 0 }]));
     await submitAndWait();
-    assert.equal(await shop.textContent(overlay(".cf-msg")), "未入力: 有効期限(年)");
+    assert.equal(await shop.textContent(overlay(".cf-msg")), "未入力：有効期限の年");
   });
 
   it("closes with Escape", async () => {
@@ -185,8 +191,52 @@ describe("background", () => {
 
   it("describes frames it may enter and skips the ones it may not", async () => {
     await fill(SHOP);
-    const { fields } = JSON.parse(api.requests[0].messages[0].content);
+    const { fields } = sentPage(api.requests[0]);
     assert.deepEqual([...new Set(fields.map((f) => f.frame))].sort(), ["pay.example.net", "shop.example.com"]);
+  });
+
+  it("asks Claude with the default model when nothing is chosen", async () => {
+    api.replyWith(answerFor(SPLIT_PLAN));
+    assert.equal((await fill(SHOP)).ok, true);
+    assert.equal(apiOf(api.requests[0]), "anthropic");
+    assert.equal(api.requests[0].model, "claude-opus-5-5");
+  });
+
+  it("falls back to Claude Opus 5.5 when the saved model isn't offered", async () => {
+    await ext.control.evaluate(() => chrome.storage.local.set({ model: "gpt-3.5-turbo" }));
+    api.replyWith(answerFor(SPLIT_PLAN));
+    await fill(SHOP);
+    assert.equal(api.requests[0].model, "claude-opus-5-5");
+    await ext.control.evaluate(() => chrome.storage.local.remove("model"));
+  });
+
+  describe("with an OpenAI model chosen in Settings", () => {
+    const setStorage = (values) => ext.control.evaluate((v) => chrome.storage.local.set(v), values);
+    before(() => setStorage({ model: "gpt-6.2-sol", openaiApiKey: "sk-test" }));
+    after(() => ext.control.evaluate(() => chrome.storage.local.remove(["model", "openaiApiKey"])));
+
+    it("fills from OpenAI's answer, with the chosen model, without the card and without storing it", async () => {
+      api.replyWith(answerFor(SPLIT_PLAN));
+      assert.equal((await fill(SHOP)).ok, true);
+      const [request] = api.requests;
+      assert.equal(apiOf(request), "openai");
+      assert.equal(request.model, "gpt-6.2-sol");
+      assert.equal(request.store, false);
+      assert.equal(request.text.format.type, "json_schema");
+      const sent = JSON.stringify(request);
+      for (const secret of ["4111", "1111", '"123"']) assert.ok(!sent.includes(secret), `request contains ${secret}`);
+    });
+
+    it("uses OpenAI's own key, not the Claude one", async () => {
+      await setStorage({ openaiApiKey: "" });
+      assert.deepEqual(await fill(SHOP), { ok: false, error: "Add your API key in Settings" });
+      assert.equal(api.requests.length, 0);
+      await setStorage({ openaiApiKey: "sk-test" });
+    });
+
+    it("shows OpenAI's errors the same way", async () => {
+      assert.deepEqual(await fill(SHOP), { ok: false, error: "API key is invalid" });
+    });
   });
 
   it("says so when Claude finds no card fields", async () => {
@@ -211,5 +261,78 @@ describe("background", () => {
     await ext.sendFromTab(SHOP, { type: "remember", card: TEST_CARD });
     const stored = await ext.control.evaluate(() => chrome.storage.session.get("card"));
     assert.ok(!("cvc" in stored.card));
+  });
+});
+
+describe("settings", () => {
+  let ext;
+  const page = () => ext.control;
+  const options = () => page().$$eval("#model option", (els) => els.map((o) => o.value));
+  // Extension pages forbid eval, so wait with locators and polling instead of waitForFunction.
+  const offered = (id) => page().locator(`#model option[value="${id}"]`).waitFor({ state: "attached" });
+  const until = async (check) => {
+    for (let i = 0; i < 50 && !(await check()); i++) await new Promise((r) => setTimeout(r, 100));
+  };
+  const claudeModel = (id, fallback) => ({
+    type: "model", id, display_name: id, lifecycle: "active", created_at: "2026-11-01T00:00:00Z",
+    allowed_fallback_models: fallback ? ["claude-opus-4-8"] : [],
+    capabilities: { structured_outputs: { supported: true }, effort: { supported: true, low: { supported: true } } },
+  });
+  const LISTS = {
+    anthropic: MODEL_LISTS.anthropic([claudeModel("claude-next-6", false), claudeModel("claude-opus-5-5", true)]),
+    openai: MODEL_LISTS.openai([{ id: "gpt-7", created: 2 }, { id: "gpt-7-audio", created: 3 }]),
+  };
+  before(async () => {
+    ext = await launchExtension({ pages: { "https://shop.example.com": CHECKOUT_HTML } });
+    await ext.open(SHOP);
+  });
+  after(() => ext.close());
+
+  it("shows the starting list until a key is there, and fetches nothing", async () => {
+    await page().reload();
+    assert.deepEqual(await options(), [
+      "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+      "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna",
+    ]);
+    assert.equal(api.listings.length, 0);
+  });
+
+  it("fetches each provider's current models with its own key, and keeps them", async () => {
+    api.listWith((which) => LISTS[which]);
+    await page().evaluate(() => chrome.storage.local.set({ apiKey: "sk-ant-test", openaiApiKey: "sk-o" }));
+    await page().reload();
+    await offered("gpt-7");
+    await offered("claude-next-6");
+    assert.deepEqual(await options(), ["claude-next-6", "claude-opus-5-5", "gpt-7"]);
+    assert.deepEqual(api.listings.map((l) => `${l.api}:${l.key}`).sort(), ["anthropic:sk-ant-test", "openai:sk-o"]);
+    const { modelLists } = await page().evaluate(() => chrome.storage.local.get("modelLists"));
+    assert.deepEqual(modelLists.openai, [{ id: "gpt-7", name: "GPT-7" }]);
+  });
+
+  it("asks a newly listed model only for what it supports", async () => {
+    await page().selectOption("#model", "claude-next-6");
+    await page().click("button[type=submit]");
+    await until(async () => (await page().evaluate(() => chrome.storage.local.get("model"))).model === "claude-next-6");
+    api.replyWith(answerFor(SPLIT_PLAN));
+    assert.equal((await ext.sendFromTab(SHOP, { type: "fill", card: TEST_CARD })).ok, true);
+    const [request] = api.requests;
+    assert.equal(request.model, "claude-next-6");
+    assert.ok(!("fallbacks" in request));
+    assert.equal(request.output_config.effort, "low");
+  });
+
+  it("keeps the list it has when the key doesn't work", async () => {
+    await page().reload();
+    await offered("gpt-7");
+    await until(() => api.listings.length === 2);
+    assert.equal(api.listings.length, 2);
+    assert.deepEqual(await options(), ["claude-next-6", "claude-opus-5-5", "gpt-7"]);
+  });
+
+  it("answers model-list requests from Settings only", async () => {
+    api.listWith((which) => LISTS[which]);
+    const reply = await ext.sendFromTab(SHOP, { type: "listModels", provider: "openai", apiKey: "sk-o" });
+    assert.ok(!reply?.ok, JSON.stringify(reply));
+    assert.equal(api.listings.length, 0);
   });
 });

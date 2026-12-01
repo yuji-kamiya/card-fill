@@ -1,9 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import Anthropic from "@anthropic-ai/sdk";
+import OpenAI from "openai";
 import {
-  splitNumber, buildFillItems, parseAssignments, planAssignments, FillError, ROLES,
+  splitNumber, buildFillItems, parseAssignments, planAssignments, listModels, isOpenAIChatModel, FillError, ROLES,
 } from "../../src/planner.js";
+import { PROVIDERS, activeSettings } from "../../src/constants.js";
 
 const VISA = "4111111111111111";
 const AMEX = "378282246310005";
@@ -95,8 +97,7 @@ describe("buildFillItems", () => {
 
 describe("parseAssignments", () => {
   const fields = [{ field_id: "0:1" }, { field_id: "0:2" }];
-  const reply = (assignments, stop_reason = "end_turn") =>
-    ({ stop_reason, content: [{ type: "text", text: JSON.stringify({ assignments }) }] });
+  const reply = (assignments) => JSON.stringify({ assignments });
 
   it("drops ids that aren't on the page and repeats of the same id", () => {
     const got = parseAssignments(reply([
@@ -108,32 +109,55 @@ describe("parseAssignments", () => {
     assert.deepEqual(got.map((a) => `${a.field_id}=${a.role}`), ["0:1=cc_number", "0:2=cvc"]);
   });
 
-  for (const stop of ["refusal", "max_tokens"]) {
-    it(`rejects a ${stop} answer instead of filling from it`, () => {
-      assert.throws(() => parseAssignments(reply([], stop), fields), (e) => e instanceof FillError && e.key === "errJudge");
+  for (const [what, text] of [["unreadable", "not json"], ["missing", undefined], ["shapeless", '{"x":1}']]) {
+    it(`treats a ${what} answer as a failed judgement`, () => {
+      assert.throws(() => parseAssignments(text, fields), (e) => e instanceof FillError && e.key === "errJudge");
     });
   }
-
-  it("treats an unreadable answer as a failed judgement", () => {
-    const unreadable = { stop_reason: "end_turn", content: [{ type: "text", text: "not json" }] };
-    assert.throws(() => parseAssignments(unreadable, fields), (e) => e instanceof FillError && e.key === "errJudge");
-  });
 });
 
-describe("planAssignments", () => {
+const isFillError = (key, cause) => (e) => e instanceof FillError && e.key === key && (!cause || e.cause === cause);
+const FIELDS = [{ field_id: "0:1", name: "cn1" }];
+const ANSWER = '{"assignments":[{"field_id":"0:1","role":"cc_number","part_index":0}]}';
+
+describe("planAssignments with Claude", () => {
   const fakeClient = (create) => ({ beta: { messages: { create } } });
+  const answer = (text, stop_reason = "end_turn") => async () => ({ stop_reason, content: [{ type: "text", text }] });
 
   it("sends field descriptions and the hostname, and nothing that looks like card data", async () => {
     let sent;
     const client = fakeClient(async (req) => {
       sent = req;
-      return { stop_reason: "end_turn", content: [{ type: "text", text: '{"assignments":[]}' }] };
+      return answer('{"assignments":[]}')();
     });
-    await planAssignments({ client, pageHost: "shop.example.com", fields: [{ field_id: "0:1", name: "cn1" }] });
+    await planAssignments({ client, pageHost: "shop.example.com", fields: FIELDS });
     const body = JSON.parse(sent.messages[0].content);
-    assert.deepEqual(body, { page_host: "shop.example.com", fields: [{ field_id: "0:1", name: "cn1" }] });
+    assert.deepEqual(body, { page_host: "shop.example.com", fields: FIELDS });
+    assert.equal(sent.model, "claude-opus-5-5");
+    assert.deepEqual([sent.betas, sent.fallbacks, sent.output_config.effort], [["server-side-fallback-2026-07-01"], "default", "low"]);
     assert.deepEqual(sent.output_config.format.schema.properties.assignments.items.properties.role.enum, ROLES);
   });
+
+  it("leaves out fallbacks and effort for a model that doesn't take them", async () => {
+    let sent;
+    const client = fakeClient(async (req) => { sent = req; return answer(ANSWER)(); });
+    await planAssignments({ client, model: { id: "claude-haiku-4-5" }, pageHost: "x", fields: FIELDS });
+    assert.equal(sent.model, "claude-haiku-4-5");
+    for (const key of ["betas", "fallbacks"]) assert.ok(!(key in sent), key);
+    assert.ok(!("effort" in sent.output_config));
+  });
+
+  it("reads the assignments from the answer", async () => {
+    const got = await planAssignments({ client: fakeClient(answer(ANSWER)), pageHost: "x", fields: FIELDS });
+    assert.deepEqual(got, [{ field_id: "0:1", role: "cc_number", part_index: 0 }]);
+  });
+
+  for (const stop of ["refusal", "max_tokens"]) {
+    it(`rejects a ${stop} answer instead of filling from it`, async () => {
+      await assert.rejects(planAssignments({ client: fakeClient(answer(ANSWER, stop)), pageHost: "x", fields: FIELDS }),
+        isFillError("errJudge"));
+    });
+  }
 
   const cases = [
     [new Anthropic.AuthenticationError(401, {}, "bad key", new Headers()), "errKeyInvalid"],
@@ -145,9 +169,165 @@ describe("planAssignments", () => {
   for (const [err, key] of cases) {
     it(`maps ${err.constructor.name} to the "${key}" message`, async () => {
       const client = fakeClient(async () => { throw err; });
-      await assert.rejects(planAssignments({ client, pageHost: "x", fields: [] }),
-        (e) => e instanceof FillError && e.key === key && e.cause === err);
+      await assert.rejects(planAssignments({ client, pageHost: "x", fields: [] }), isFillError(key, err));
     });
+  }
+
+  it("names Anthropic when it can't be reached", async () => {
+    const client = fakeClient(async () => { throw new Anthropic.APIConnectionError({ message: "offline" }); });
+    await assert.rejects(planAssignments({ client, pageHost: "x", fields: [] }), (e) => e.subs[0] === "Anthropic");
+  });
+});
+
+describe("planAssignments with OpenAI", () => {
+  const fakeClient = (create) => ({ responses: { create } });
+  const output = (content, status = "completed") => async () => ({
+    status, output: [{ type: "message", role: "assistant", content: [content] }],
+    output_text: content.type === "output_text" ? content.text : "",
+  });
+  const plan = (client, more) =>
+    planAssignments({ provider: "openai", model: { id: "gpt-6.2-astra" }, client, pageHost: "shop.example.com", fields: FIELDS, ...more });
+
+  it("sends the same description with a strict schema, and asks OpenAI not to store it", async () => {
+    let sent;
+    await plan(fakeClient(async (req) => {
+      sent = req;
+      return output({ type: "output_text", text: '{"assignments":[]}' })();
+    }));
+    assert.deepEqual(JSON.parse(sent.input), { page_host: "shop.example.com", fields: FIELDS });
+    assert.equal(sent.model, "gpt-6.2-astra");
+    assert.equal(sent.store, false);
+    assert.equal(sent.text.format.strict, true);
+    assert.deepEqual(sent.text.format.schema.properties.assignments.items.properties.role.enum, ROLES);
+  });
+
+  it("uses the chosen model", async () => {
+    let sent;
+    await plan(fakeClient(async (req) => { sent = req; return output({ type: "output_text", text: ANSWER })(); }),
+      { model: { id: "gpt-6-luna" } });
+    assert.equal(sent.model, "gpt-6-luna");
+  });
+
+  it("reads the assignments from the answer", async () => {
+    const got = await plan(fakeClient(output({ type: "output_text", text: ANSWER })));
+    assert.deepEqual(got, [{ field_id: "0:1", role: "cc_number", part_index: 0 }]);
+  });
+
+  it("rejects a refusal instead of filling from it", async () => {
+    await assert.rejects(plan(fakeClient(output({ type: "refusal", refusal: "no" }))), isFillError("errJudge"));
+  });
+
+  it("rejects a cut-off answer instead of filling from it", async () => {
+    await assert.rejects(plan(fakeClient(output({ type: "output_text", text: ANSWER }, "incomplete"))), isFillError("errJudge"));
+  });
+
+  const cases = [
+    [new OpenAI.AuthenticationError(401, {}, "bad key", new Headers()), "errKeyInvalid"],
+    [new OpenAI.PermissionDeniedError(403, {}, "denied", new Headers()), "errKeyDenied"],
+    [new OpenAI.NotFoundError(404, {}, "no model", new Headers()), "errModel"],
+    [new OpenAI.RateLimitError(429, {}, "slow down", new Headers()), "errBusy"],
+    [new OpenAI.APIConnectionError({ message: "offline" }), "errOffline"],
+    [new OpenAI.InternalServerError(500, {}, "oops", new Headers()), "errServer"],
+    [new Error("boom"), "errGeneric"],
+  ];
+  for (const [err, key] of cases) {
+    it(`maps ${err.constructor.name} to the "${key}" message`, async () => {
+      await assert.rejects(plan(fakeClient(async () => { throw err; })), isFillError(key, err));
+    });
+  }
+
+  it("names OpenAI when it can't be reached", async () => {
+    await assert.rejects(plan(fakeClient(async () => { throw new OpenAI.APIConnectionError({ message: "offline" }); })),
+      (e) => e.subs[0] === "OpenAI");
+  });
+});
+
+describe("listModels", () => {
+  const anthropicModel = (id, more = {}) => ({
+    id, display_name: id.toUpperCase(), lifecycle: "active", allowed_fallback_models: ["claude-opus-4-8"],
+    capabilities: { structured_outputs: { supported: true }, effort: { supported: true, low: { supported: true } } },
+    ...more,
+  });
+  const anthropicClient = (models, seen = {}) => ({
+    beta: { models: { list: (params) => { seen.params = params; return models; } } },
+  });
+
+  it("lists Claude models that answer in a schema, with what each request may ask for", async () => {
+    const seen = {};
+    const got = await listModels({ provider: "anthropic", client: anthropicClient([
+      anthropicModel("claude-new-6"),
+      anthropicModel("claude-small-6", { allowed_fallback_models: [] }),
+      anthropicModel("claude-old-3", { capabilities: { structured_outputs: { supported: false } } }),
+      anthropicModel("claude-gone-4", { lifecycle: "retired" }),
+      anthropicModel("claude-plain-4", { allowed_fallback_models: null,
+        capabilities: { structured_outputs: { supported: true }, effort: { supported: false, low: { supported: false } } } }),
+    ], seen) });
+    assert.deepEqual(got, [
+      { id: "claude-new-6", name: "CLAUDE-NEW-6", effort: true, fallback: true },
+      { id: "claude-small-6", name: "CLAUDE-SMALL-6", effort: true, fallback: false },
+      { id: "claude-plain-4", name: "CLAUDE-PLAIN-4", effort: false, fallback: false },
+    ]);
+    assert.deepEqual(seen.params.betas, ["server-side-fallback-2026-07-01"]);
+  });
+
+  it("lists OpenAI's GPT models for text, newest first, with readable names", async () => {
+    const ids = [["gpt-6.2-astra", 30], ["gpt-6-luna", 10], ["gpt-6.2-sol", 20], ["gpt-image-2", 40],
+      ["gpt-6.2-astra-2026-11-17", 30], ["gpt-4o-mini-tts", 5], ["text-embedding-3-large", 1], ["gpt-3.5-turbo", 1]];
+    const client = { models: { list: () => ids.map(([id, created]) => ({ id, created })) } };
+    const got = await listModels({ provider: "openai", client });
+    assert.deepEqual(got, [
+      { id: "gpt-6.2-astra", name: "GPT-6.2 Astra" },
+      { id: "gpt-6.2-sol", name: "GPT-6.2 Sol" },
+      { id: "gpt-6-luna", name: "GPT-6 Luna" },
+    ]);
+  });
+
+  it("reports errors the way a fill does", async () => {
+    const err = new OpenAI.AuthenticationError(401, {}, "bad key", new Headers());
+    const client = { models: { list: () => { throw err; } } };
+    await assert.rejects(listModels({ provider: "openai", client }), isFillError("errKeyInvalid", err));
+  });
+});
+
+describe("isOpenAIChatModel", () => {
+  for (const id of ["gpt-6.2-astra", "gpt-6-luna", "gpt-4o", "gpt-4.1", "gpt-6.2-sol-mini"]) {
+    it(`keeps ${id}`, () => assert.equal(isOpenAIChatModel(id), true));
+  }
+  for (const id of ["gpt-4", "gpt-4-turbo", "gpt-3.5-turbo", "gpt-4o-2024-08-06", "gpt-4-0613",
+    "gpt-4o-audio-preview", "gpt-4o-mini-tts", "gpt-image-1", "gpt-5-codex", "o3", "dall-e-3"]) {
+    it(`leaves out ${id}`, () => assert.equal(isOpenAIChatModel(id), false));
   }
 });
 
+describe("activeSettings", () => {
+  const opus = PROVIDERS.anthropic.models[0];
+  it("uses Claude Opus 5.5 when nothing is saved", () => {
+    assert.deepEqual(activeSettings({}), { provider: "anthropic", model: opus, apiKey: "" });
+  });
+
+  it("keeps a key saved by 1.0.0 and drops a freely typed model", () => {
+    assert.deepEqual(activeSettings({ apiKey: "sk-ant-x", model: "claude-3-opus" }),
+      { provider: "anthropic", model: opus, apiKey: "sk-ant-x" });
+  });
+
+  it("takes the provider from the model, and that provider's key", () => {
+    const stored = { model: "gpt-6-luna", apiKey: "sk-ant-x", openaiApiKey: "sk-o" };
+    assert.deepEqual(activeSettings(stored), { provider: "openai", model: PROVIDERS.openai.models[3], apiKey: "sk-o" });
+  });
+
+  it("finds models from the fetched lists", () => {
+    const newer = { id: "gpt-7", name: "GPT-7" };
+    const stored = { model: "gpt-7", openaiApiKey: "sk-o", modelLists: { openai: [newer] } };
+    assert.deepEqual(activeSettings(stored), { provider: "openai", model: newer, apiKey: "sk-o" });
+  });
+
+  it("falls back to the first model offered when even the default is gone", () => {
+    const only = { id: "claude-next", name: "Claude Next", effort: true, fallback: true };
+    assert.deepEqual(activeSettings({ model: "claude-opus-5-5", modelLists: { anthropic: [only] } }).model, only);
+  });
+
+  it("lists each starting model under exactly one provider", () => {
+    const ids = Object.values(PROVIDERS).flatMap((p) => p.models.map((m) => m.id));
+    assert.equal(new Set(ids).size, ids.length);
+  });
+});

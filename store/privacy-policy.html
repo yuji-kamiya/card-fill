@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Card Fill プライバシーポリシー / Privacy Policy</title>
+<title>Card Fillのプライバシーポリシー / Privacy Policy</title>
 <style>
   :root { --bg: #f6f8f7; --fg: #18201c; --muted: #5e6a63; --line: #d5ddd8; --accent: #237a51; color-scheme: light; }
   @media (prefers-color-scheme: dark) { :root { --bg: #121714; --fg: #e6ece8; --muted: #98a59e; --line: #303a35; --accent: #4cb985; color-scheme: dark; } }
@@ -24,54 +24,54 @@
   <nav><a href="#ja">日本語</a><a href="#en">English</a></nav>
 
   <h2 id="ja">プライバシーポリシー</h2>
-  <p>Card Fill(以下「本拡張機能」)は、利用者が保存したクレジットカード情報を、決済フォームに入力するためのブラウザ拡張機能です。本ポリシーは、本拡張機能が扱う情報とその扱い方を説明します。</p>
+  <p>Card Fillは、ユーザーが保存したクレジットカードの情報を、決済フォームに入力するためのブラウザ拡張機能です。本ポリシーでは、Card Fillが扱う情報と、その取り扱いについて説明します。</p>
 
   <h3>1. カード情報</h3>
-  <p>カード番号、有効期限、セキュリティコード、名義(以下「カード情報」)は、利用者の端末内でのみ扱います。提供者、Anthropic、その他の第三者には一切送信しません。</p>
-  <p>カード情報は保存しません。利用者が「記憶する」を選んだ場合に限り、カード番号・有効期限・名義をブラウザのメモリ領域(chrome.storage.session)に保持し、ブラウザを閉じると消去されます。セキュリティコードは記憶しません。記憶したカード番号はページに渡さず、入力フォームには下4桁だけを表示します。</p>
-  <p>入力フォームは表示中のページの一部として表示されます。そのため、フォームに入力した内容は、お店の入力欄に直接入力した場合と同じく、そのページから読み取れる状態になります。</p>
+  <p>カード番号・有効期限・セキュリティコード・名義を、ここではまとめて「カード情報」と呼びます。カード情報は、ユーザーの端末内でのみ扱います。提供者、外部のAIサービスであるAnthropicとOpenAI、その他の第三者には一切送信しません。</p>
+  <p>カード情報は永続ストレージには保存しません。ユーザーが「記憶する」を選んだ場合に限り、カード番号・有効期限・名義をブラウザのメモリ領域に保持し、ブラウザを閉じると削除されます。セキュリティコードを記憶することはありません。記憶したカード番号はページに渡さず、入力フォームには下4桁だけを表示します。</p>
+  <p>入力フォームは、表示中のページの一部として表示されます。そのため、フォームに入力した内容は、お店の入力欄に直接入力した場合と同じく、そのページから読み取れる状態になります。</p>
 
-  <h3>2. Anthropic に送信する情報</h3>
-  <p>利用者が「入力」を押したときに限り、入力欄を判定するため、次の情報を Anthropic, PBC の API(api.anthropic.com)へ送信します。送信には利用者自身の API キーを使います。</p>
+  <h3>2. 外部のAIサービスへの送信</h3>
+  <p>ユーザーが「入力」を押したときに限り、入力欄を判定するため、次の情報を外部のAIサービスに送信します。送信先は、設定で選んだモデルを開発した会社のAPIです。AnthropicのClaudeを選んだ場合はapi.anthropic.com、OpenAIのGPTを選んだ場合はapi.openai.comにだけ送信します。送信には、ユーザーご自身のAPIキーを使います。</p>
   <ul>
-    <li>表示中のページにある入力欄の説明(ラベル、name・id 属性、プレースホルダー、周辺の文字、プルダウンの選択肢)</li>
-    <li>ページと、ページ内の決済フレームのホスト名(例: shop.example.com。パスやクエリは含みません)</li>
+    <li>表示中のページにある入力欄の説明：ラベル、name・id属性、プレースホルダー、周辺の文字、プルダウンの選択肢</li>
+    <li>ページと、ページ内の決済フレームのホスト名：shop.example.comのような形式で、パスやクエリは含みません</li>
   </ul>
-  <p>ページに入力された値は送信しません。Anthropic による情報の扱いは、Anthropic のプライバシーポリシーと利用規約に従います。</p>
+  <p>ページに入力された内容は送信しません。送信先での情報の取り扱いは、AnthropicまたはOpenAIのプライバシーポリシーと利用規約に従います。OpenAIに送信する際は、OpenAI側に応答を保存しないよう指定します。</p>
 
-  <h3>3. API キー</h3>
-  <p>利用者の Anthropic API キーは、ブラウザの拡張機能用ストレージ(chrome.storage.local)に保存し、api.anthropic.com への認証にのみ使います。提供者には送信しません。</p>
+  <h3>3. APIキー</h3>
+  <p>ユーザーがAnthropicとOpenAIのそれぞれに設定したAPIキーは、ブラウザの拡張機能用ストレージに保存し、その会社のAPIへの認証にのみ使います。設定画面を開いたときやAPIキーを入力したときは、使えるモデルの一覧を取得するためにも同じAPIを呼び出します。この呼び出しで、ページの情報を送信することはありません。APIキーを提供者に送信することはありません。</p>
 
   <h3>4. 提供者が受け取る情報</h3>
-  <p>提供者は、利用者に関するいかなる情報も収集・受信しません。アクセス解析や広告の仕組みは含まれていません。</p>
+  <p>提供者が、ユーザーに関する情報を収集・受信することはありません。Card Fillには、アクセス解析や広告の仕組みは含まれていません。</p>
 
   <h3>5. 権限</h3>
-  <p>本拡張機能は、利用者がボタンを押したタブにのみアクセスします(activeTab)。他のドメインにある決済フレームへの入力は、利用者が設定で有効にした場合のみ行い、いつでも無効にできます。</p>
+  <p>Card Fillがアクセスするのは、ユーザーがボタンを押したタブだけです。他のドメインにある決済フレームへの入力は、ユーザーが設定で有効にした場合のみ行い、いつでも無効にできます。</p>
 
   <h3>6. 情報の販売・目的外利用</h3>
-  <p>利用者の情報を販売・譲渡することはなく、カード入力以外の目的や、与信の判断に使うことはありません。</p>
+  <p>ユーザーの情報を販売・譲渡することはありません。カードの入力以外の目的や、与信の判断に使うこともありません。</p>
 
   <h3>7. 改定</h3>
-  <p>本ポリシーを改定する場合は、このページで告知し、施行日を更新します。</p>
+  <p>本ポリシーを改定する場合は、このページでお知らせし、施行日を更新します。</p>
 
   <h2 id="en">Privacy Policy</h2>
   <p>Card Fill (the "extension") is a browser extension that fills a user's saved payment card into checkout forms. This policy explains what information the extension handles and how.</p>
 
   <h3>1. Card details</h3>
-  <p>The card number, expiry date, security code and cardholder name ("card details") are handled only on the user's device. They are never sent to the publisher, to Anthropic, or to any other third party.</p>
+  <p>The card number, expiry date, security code and cardholder name ("card details") are handled only on the user's device. They are never sent to the publisher, to Anthropic, to OpenAI, or to any other third party.</p>
   <p>Card details are not stored. Only if the user ticks "Remember" are the card number, expiry and name kept in the browser's in-memory storage (chrome.storage.session), which is cleared when the browser closes. The security code is never remembered. A remembered number is never handed to web pages; the form shows only its last four digits.</p>
   <p>The card form is shown as part of the current page, so, just as with the shop's own card fields, that page can read what is typed into it.</p>
 
-  <h3>2. Information sent to Anthropic</h3>
-  <p>Only when the user clicks Fill, the extension sends the following to the Anthropic, PBC API (api.anthropic.com), using the user's own API key, to identify which fields are card fields:</p>
+  <h3>2. Information sent to the AI service</h3>
+  <p>Only when the user clicks Fill, the extension sends the following to the API of the AI service whose model the user chose in Settings, using the user's own API key, to identify which fields are card fields. It goes to one of the Anthropic, PBC API (api.anthropic.com) or the OpenAI API (api.openai.com), never both:</p>
   <ul>
     <li>Descriptions of the form fields on the current page (labels, name and id attributes, placeholders, nearby text, dropdown options)</li>
     <li>The hostnames of the page and of any payment frames in it (for example shop.example.com, with no path or query)</li>
   </ul>
-  <p>Values entered into the page are not sent. Anthropic's handling of this information is governed by Anthropic's privacy policy and terms.</p>
+  <p>Values entered into the page are not sent. The handling of this information is governed by the privacy policy and terms of Anthropic or OpenAI. Requests to OpenAI ask it not to store the response (store: false).</p>
 
   <h3>3. API key</h3>
-  <p>The user's Anthropic API key is stored in the browser's extension storage (chrome.storage.local) and used only to authenticate requests to api.anthropic.com. It is never sent to the publisher.</p>
+  <p>The user's API keys (one for Anthropic, one for OpenAI) are stored in the browser's extension storage (chrome.storage.local) and each is used only to authenticate requests to its own API (api.anthropic.com or api.openai.com). When Settings is opened or a key is entered, the same API is also called to fetch the list of available models; no page information is sent with it. The keys are never sent to the publisher.</p>
 
   <h3>4. Information the publisher receives</h3>
   <p>The publisher collects and receives no information about users. The extension contains no analytics or advertising.</p>

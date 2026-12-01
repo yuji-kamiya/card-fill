@@ -19,7 +19,7 @@ mkdirSync(rawDir, { recursive: true });
 
 const COPY = {
   ja: {
-    headlines: ["決済ページの上に、そのまま出る", "分割された番号欄も、まとめて入力", "API キーを入れるだけ"],
+    headlines: ["決済ページの上に、そのまま出る", "分割された番号欄も、まとめて入力", "APIキーを入れるだけ"],
     tagline: "保存済みカードを、\nどの決済フォームにも",
   },
   en: {
@@ -27,7 +27,7 @@ const COPY = {
     tagline: "Your saved card,\nin any checkout form",
   },
 };
-// Card number fields in the demo, as Claude would map them.
+// Card number fields in the demo, as the AI would map them.
 const PLAN = [
   ...["cn1", "cn2", "cn3", "cn4"].map((n, i) => ({ name: n, role: "cc_number_part", part_index: i + 1 })),
   { name: "em", role: "exp_month", part_index: 0 },

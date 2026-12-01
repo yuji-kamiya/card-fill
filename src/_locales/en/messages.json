@@ -89,16 +89,26 @@
     "message": "This API key can't use the model"
   },
   "errModel": {
-    "message": "Unknown model name"
+    "message": "This model isn't available"
   },
   "errBusy": {
     "message": "Too many requests — try again shortly"
   },
   "errOffline": {
-    "message": "Can't reach Anthropic"
+    "message": "Can't reach $PROVIDER$",
+    "placeholders": {
+      "PROVIDER": {
+        "content": "$1"
+      }
+    }
   },
   "errServer": {
-    "message": "Anthropic is having trouble"
+    "message": "$PROVIDER$ is having trouble",
+    "placeholders": {
+      "PROVIDER": {
+        "content": "$1"
+      }
+    }
   },
   "errApi": {
     "message": "API error ($STATUS$)",
@@ -112,7 +122,12 @@
     "message": "Couldn't fill this page"
   },
   "optApiKey": {
-    "message": "API key"
+    "message": "$COMPANY$ API key",
+    "placeholders": {
+      "COMPANY": {
+        "content": "$1"
+      }
+    }
   },
   "optGetKey": {
     "message": "Get a key"

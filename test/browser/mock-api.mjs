@@ -1,12 +1,12 @@
-// A local stand-in for the Anthropic Messages API, used by the test build of the
-// extension (see test/test-config.mjs). Tests decide each reply.
+// A local stand-in for the Anthropic Messages API and the OpenAI Responses API, used by
+// the test build of the extension (see test/test-config.mjs). Tests decide each reply.
 import { createServer } from "node:http";
 import { MOCK_API_PORT } from "../test-config.mjs";
 
 const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "*",
-  "access-control-allow-methods": "POST, OPTIONS",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
 };
 
 /** Claude's answer as a Messages API response body. */
@@ -16,21 +16,57 @@ export const messageWith = (assignments) => ({
   content: [{ type: "text", text: JSON.stringify({ assignments }) }],
 });
 
+/** OpenAI's answer as a Responses API response body. */
+export const responseWith = (assignments) => {
+  const text = JSON.stringify({ assignments });
+  return {
+    id: "resp_test", object: "response", model: "gpt-6.2-astra", status: "completed",
+    output: [{ type: "message", id: "msg_test", role: "assistant", status: "completed",
+      content: [{ type: "output_text", text, annotations: [] }] }],
+    output_text: text,
+  };
+};
+
+/** Which API a request went to, from its body. */
+export const apiOf = (request) => ("input" in request ? "openai" : "anthropic");
+
+/** What the extension sent about the page ({ page_host, fields }), from either API's request. */
+export const sentPage = (request) =>
+  JSON.parse(apiOf(request) === "openai" ? request.input : request.messages[0].content);
+
 export const INVALID_KEY = {
   status: 401,
   body: { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } },
 };
 
+/** Each API's model list, as GET /v1/models returns it. */
+export const MODEL_LISTS = {
+  anthropic: (models) => ({ data: models, has_more: false, first_id: models[0]?.id ?? null, last_id: models.at(-1)?.id ?? null }),
+  openai: (models) => ({ object: "list", data: models.map((m) => ({ object: "model", owned_by: "openai", ...m })) }),
+};
+
 /**
  * Starts the mock on the build's port. `reply(request)` returns { status, body } or a body.
  * Every request body is kept in `requests` for assertions.
+ * Model lists (GET /v1/models) are answered by `listWith(api => body)` and counted in
+ * `listings` as { api, key }.
  */
 export async function startMockApi(port = MOCK_API_PORT) {
   const requests = [];
+  const listings = [];
   let reply = () => INVALID_KEY;
+  let list = () => INVALID_KEY;
   const server = createServer((req, res) => {
     if (req.method === "OPTIONS") {
       res.writeHead(204, CORS).end();
+      return;
+    }
+    if (req.method === "GET" && req.url.startsWith("/v1/models")) {
+      // Both SDKs send the key as a bearer token; only Anthropic's sends anthropic-version.
+      const api = req.headers["anthropic-version"] ? "anthropic" : "openai";
+      const key = (req.headers.authorization ?? "").replace(/^Bearer /, "") || req.headers["x-api-key"];
+      listings.push({ api, key });
+      send(res, list(api));
       return;
     }
     let raw = "";
@@ -38,15 +74,21 @@ export async function startMockApi(port = MOCK_API_PORT) {
     req.on("end", () => {
       const request = JSON.parse(raw || "{}");
       requests.push(request);
-      const answer = reply(request);
-      const { status = 200, body = answer } = answer.status ? answer : {};
-      res.writeHead(status, { ...CORS, "content-type": "application/json" }).end(JSON.stringify(body));
+      send(res, reply(request));
     });
   });
   await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
   return {
     requests,
+    listings,
     replyWith: (fn) => { reply = fn; },
+    listWith: (fn) => { list = fn; },
     close: () => new Promise((resolve) => server.close(resolve)),
   };
+}
+
+function send(res, answer) {
+  // { status, body } sets the HTTP status; anything else is the body (OpenAI bodies have a "status" of their own).
+  const { status = 200, body = answer } = typeof answer.status === "number" && "body" in answer ? answer : {};
+  res.writeHead(status, { ...CORS, "content-type": "application/json" }).end(JSON.stringify(body));
 }

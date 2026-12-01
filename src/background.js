@@ -1,10 +1,10 @@
 import { collectFields, fillFields } from "./page-functions.js";
-import { planAssignments, buildFillItems, FillError } from "./planner.js";
-import { DEFAULT_MODEL } from "./constants.js";
+import { planAssignments, listModels, buildFillItems, FillError } from "./planner.js";
+import { PROVIDERS, SETTINGS_KEYS, activeSettings } from "./constants.js";
 
 const BADGE_MS = 2500;
 // Defined only in the test build (build.mjs --test), which talks to a local mock API.
-const API_BASE_URL = typeof __TEST_API_BASE_URL__ === "undefined" ? undefined : __TEST_API_BASE_URL__;
+const API_BASE_URLS = typeof __TEST_API_BASE_URLS__ === "undefined" ? {} : __TEST_API_BASE_URLS__;
 const t = (key, subs) => chrome.i18n.getMessage(key, subs) || key;
 const isHttps = (url) => {
   try {
@@ -43,10 +43,19 @@ function flashBadge(tabId) {
 
 // Messages come only from the overlay: a content script of this extension running in a
 // web page. Extension pages (Settings) can't ask for a fill.
+// The one exception: Settings asks for the model lists.
 const fromOverlay = (sender) =>
   sender.id === chrome.runtime.id && sender.tab !== undefined && !sender.url?.startsWith(chrome.runtime.getURL(""));
+const fromSettings = (sender) =>
+  sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL("options.html"));
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === "listModels" && fromSettings(sender)) {
+    refreshModels(msg.provider, msg.apiKey).then(
+      (models) => sendResponse({ ok: true, models }),
+      (err) => sendResponse({ ok: false, error: err instanceof FillError ? t(err.key, err.subs) : t("errGeneric") }));
+    return true;
+  }
   if (!fromOverlay(sender)) return false;
   const tabId = sender.tab.id;
 
@@ -78,6 +87,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
+// Fetches the provider's current models with the key typed in Settings and keeps them, so
+// new models are offered without an update of the extension.
+async function refreshModels(provider, apiKey) {
+  if (!PROVIDERS[provider] || !apiKey) throw new FillError("errNoKey");
+  const models = await listModels({ provider, apiKey, baseURL: API_BASE_URLS[provider] });
+  const { modelLists = {} } = await chrome.storage.local.get("modelLists");
+  await chrome.storage.local.set({ modelLists: { ...modelLists, [provider]: models } });
+  return models;
+}
+
 // "Remember" keeps the card in memory (storage.session) until the browser closes. The CVC
 // is never kept, and only the last four digits ever go back to the page.
 async function remember({ number, expMonth, expYear, name }) {
@@ -91,7 +110,7 @@ async function getRemembered() {
 }
 
 async function fillTab(tabId, typed, useRemembered) {
-  const { apiKey, model } = await chrome.storage.local.get(["apiKey", "model"]);
+  const { provider, apiKey, model } = activeSettings(await chrome.storage.local.get(SETTINGS_KEYS));
   if (!apiKey) throw new FillError("errNoKey");
 
   let card = typed;
@@ -123,11 +142,12 @@ async function fillTab(tabId, typed, useRemembered) {
   }
   if (fields.length === 0) throw new FillError("errNoFields");
 
-  // 2. Ask Claude which field is which. Only descriptions and hostnames are sent.
+  // 2. Ask the AI which field is which. Only descriptions and hostnames are sent.
   const assignments = await planAssignments({
+    provider,
     apiKey,
-    baseURL: API_BASE_URL,
-    model: model || DEFAULT_MODEL,
+    baseURL: API_BASE_URLS[provider],
+    model,
     pageHost: new URL(tab.url).host,
     fields: fields.map(({ frameId, localId, ...described }) => described),
   });
