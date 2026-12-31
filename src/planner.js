@@ -232,8 +232,11 @@ export function splitNumber(digits, maxLengths) {
   const n = maxLengths.length;
   if (n === 0) return [];
   const allKnown = maxLengths.every((m) => m > 0);
+  const total = maxLengths.reduce((a, b) => a + b, 0);
+  // If the last box would get nothing (four boxes of 16), the maxLengths say nothing about the split.
+  const reachesLast = total - maxLengths[n - 1] < digits.length;
   let lengths;
-  if (allKnown && maxLengths.reduce((a, b) => a + b, 0) >= digits.length) {
+  if (allKnown && total >= digits.length && reachesLast) {
     lengths = maxLengths;
   } else if (n === 3 && digits.length === 15) {
     lengths = [4, 6, 5]; // American Express
@@ -253,9 +256,9 @@ export function splitNumber(digits, maxLengths) {
 }
 
 /**
- * Turns assignments into fill items. Month and year are passed as numbers for
- * exp_month / exp_year, because the right format (03 or 3, 28 or 2028, which option)
- * depends on the field and is decided in the page.
+ * Turns assignments into fill items. Month and year are passed as numbers for the expiry
+ * roles, because the right format (03 or 3, 28 or 2028, which option, 2028-03) depends on
+ * the field and is decided in the page.
  * @param card { number, expMonth (1-12), expYear (4-digit), cvc, name }
  * @param fieldsById Map field_id -> field (needs maxLength, frameId, localId)
  */
@@ -289,7 +292,7 @@ export function buildFillItems(assignments, card, fieldsById) {
   return assignments.map((a) => {
     const field = fieldsById.get(a.field_id);
     const item = { frameId: field.frameId, localId: field.localId, role: a.role, value: valueFor(a) };
-    if (a.role === "exp_month" || a.role === "exp_year") Object.assign(item, { month, year });
+    if (a.role.startsWith("exp_")) Object.assign(item, { month, year });
     return item;
   });
 }

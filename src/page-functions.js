@@ -118,7 +118,7 @@ export function collectFields(runToken) {
 /**
  * Fills fields that collectFields found in the same run (same `runToken`).
  * Empty values are reported, not written.
- * Each item: { localId, role, value } plus { month, year } for exp_month / exp_year.
+ * Each item: { localId, role, value } plus { month, year } for the expiry roles.
  * @returns {Array<{ localId: string, role: string, ok: boolean, reason?: string }>}
  */
 export function fillFields(runToken, items) {
@@ -149,10 +149,27 @@ export function fillFields(runToken, items) {
     el.dispatchEvent(new Event("change", { bubbles: true }));
   };
 
+  // The number a text shows, if all numbers in it agree: "3月", "03 - March", "1月 (1)", "1: 1".
+  const soleNumber = (s) => {
+    const numbers = (s.normalize("NFKC").match(/\d+/g) || []).map(Number);
+    return numbers.length > 0 && numbers.every((n) => n === numbers[0]) ? numbers[0] : NaN;
+  };
+
+  const pickMonth = (options, month) => {
+    // Text first: it is what the person sees, while values may count from 0. Options with
+    // an empty value are placeholders, whose text can hold a number too ("全12か月").
+    const byText = options.find((o) => o.value !== "" && soleNumber(o.text) === month);
+    if (byText) return byText;
+    const values = options.map((o) => soleNumber(o.value));
+    // A 0 without a 12 means January is 0, so a value would give the wrong month.
+    if (values.includes(0) && !values.includes(12)) return undefined;
+    return options[values.indexOf(month)];
+  };
+
   const pickOption = (select, item) => {
     const options = [...select.options];
+    if (item.role === "exp_month") return pickMonth(options, item.month);
     const firstMatch = (matches) => options.find((o) => matches(o.value)) || options.find((o) => matches(o.text));
-    if (item.role === "exp_month") return firstMatch((s) => digitsOf(s) === item.month);
     if (item.role === "exp_year") return firstMatch((s) => digitsOf(s) === item.year || digitsOf(s) === item.year % 100);
     return options.find((o) => o.value === item.value || o.text.trim() === item.value);
   };
@@ -164,8 +181,17 @@ export function fillFields(runToken, items) {
       const twoDigit = input.maxLength === 2 || (/YY/.test(placeholder) && !/YYYY/.test(placeholder));
       return twoDigit ? pad2(item.year % 100) : String(item.year);
     }
+    // <input type="month"> takes only this format, whatever it displays.
+    if (input.type === "month" && (item.role === "exp_mmyy" || item.role === "exp_mmyyyy")) {
+      return `${item.year}-${pad2(item.month)}`;
+    }
     // "MM/YY" in a 4-character box: drop the slash.
     if (item.role === "exp_mmyy" && input.maxLength === 4) return item.value.replace("/", "");
+    // Likewise "MM/YYYY" in 6 characters, unless the box wants the year first.
+    if (item.role === "exp_mmyyyy" && input.maxLength === 6) {
+      const placeholder = (input.getAttribute("placeholder") || "").normalize("NFKC").trim();
+      if (!/^(YYYY|年)/i.test(placeholder)) return item.value.replace("/", "");
+    }
     return item.value;
   };
 
@@ -189,6 +215,8 @@ export function fillFields(runToken, items) {
     el.focus();
     setValue(el, value);
     el.dispatchEvent(new Event("blur"));
+    // Some inputs drop what they can't hold (type=number and "03/26"). A reformatted value is fine.
+    if (el.value === "") return result(item, false, "rejected");
     return result(item, true);
   });
 }

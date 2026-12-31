@@ -120,6 +120,61 @@ describe("fillFields", () => {
     assert.deepEqual(await valuesOf(page), { m: "b", y: "x" });
   }));
 
+  // Month menus as [value, text] pairs; `want` is the value expected for `month`.
+  const NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const menu = (option) => NAMES.map((name, i) => option(i + 1, name));
+  const two = (n) => String(n).padStart(2, "0");
+  const wide = (n) => String(n).replace(/\d/g, (d) => String.fromCharCode(d.charCodeAt(0) + 0xfee0));
+  for (const [what, options, month, want] of [
+    ["0-based values with numbered text", menu((n) => [n - 1, two(n)]), 3, "2"],
+    ["names with 1-based values", menu((n, name) => [n, name]), 3, "3"],
+    ["names with 1-based values and a placeholder of value 0", [["0", "Month"], ...menu((n, name) => [n, name])], 3, "3"],
+    ["a placeholder that mentions 12", [["", "全12か月"], ...menu((n) => [`m${n}x`, `${n}月`])], 12, "m12x"],
+    ["number and name", menu((n, name) => [name, `${two(n)} - ${name}`]), 3, "Mar"],
+    ["the number twice", menu((n, name) => [name, `${n}月 (${n})`]), 1, "Jan"],
+    ["the number twice, for November", menu((n, name) => [name, `${n}月 (${n})`]), 11, "Nov"],
+    ["number and name in parentheses", menu((n, name) => [name, `${n} (${name})`]), 1, "Jan"],
+    ["Angular values", menu((n, name) => [`${n}: ${n}`, name]), 1, "1: 1"],
+    ["Angular values, for November", menu((n, name) => [`${n}: ${n}`, name]), 11, "11: 11"],
+    ["full-width digits", menu((n, name) => [name, `${wide(n)}月`]), 12, "Dec"],
+  ]) {
+    it(`picks the right month from a menu with ${what}`, () => withShop(`
+      <select name="m">${options.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select>`, async (page) => {
+      const [result] = await fillWithPlan(page, [{ name: "m", role: "exp_month", part_index: 0 }], { ...CARD, expMonth: month });
+      assert.ok(result.ok, JSON.stringify(result));
+      assert.equal((await valuesOf(page)).m, want);
+    }));
+  }
+
+  it("leaves a month menu alone when only 0-based values could tell the month", () => withShop(`
+    <select name="m">${menu((n, name) => `<option value="${n - 1}">${name}</option>`).join("")}</select>`, async (page) => {
+    const [result] = await fillWithPlan(page, [{ name: "m", role: "exp_month", part_index: 0 }]);
+    assert.equal(result.reason, "no matching option");
+    assert.equal((await valuesOf(page)).m, "0");
+  }));
+
+  it("writes YYYY-MM into a month input", () => withShop(`
+    <input type="month" name="a"><input type="month" name="b">`, async (page) => {
+    const results = await fillWithPlan(page, [
+      { name: "a", role: "exp_mmyy", part_index: 0 }, { name: "b", role: "exp_mmyyyy", part_index: 0 }]);
+    assert.ok(results.every((r) => r.ok), JSON.stringify(results));
+    assert.deepEqual(await valuesOf(page), { a: "2026-03", b: "2026-03" });
+  }));
+
+  it("reports a value the input refuses to hold", () => withShop('<input type="number" name="e">', async (page) => {
+    const [result] = await fillWithPlan(page, [{ name: "e", role: "exp_mmyy", part_index: 0 }]);
+    assert.deepEqual(result, { localId: "0", role: "exp_mmyy", ok: false, reason: "rejected" });
+  }));
+
+  it("accepts a value the page reformats", () => withShop('<input name="n">', async (page) => {
+    await page.evaluate(() => document.querySelector("[name=n]").addEventListener("input", (e) => {
+      e.target.value = e.target.value.replace(/(\d{4})(?=\d)/g, "$1 ");
+    }));
+    const [result] = await fillWithPlan(page, [{ name: "n", role: "cc_number", part_index: 0 }]);
+    assert.ok(result.ok);
+    assert.equal((await valuesOf(page)).n, "4111 1111 1111 1111");
+  }));
+
   it("writes a 2- or 4-digit year into text fields as the field asks", () => withShop(`
     <input name="y2" maxlength="2"><input name="yy" placeholder="YY"><input name="y4">`, async (page) => {
     await fillWithPlan(page, ["y2", "yy", "y4"].map((name) => ({ name, role: "exp_year", part_index: 0 })));
@@ -129,6 +184,14 @@ describe("fillFields", () => {
   it("drops the slash from MM/YY in a 4-character box", () => withShop('<input name="exp" maxlength="4">', async (page) => {
     await fillWithPlan(page, [{ name: "exp", role: "exp_mmyy", part_index: 0 }]);
     assert.equal((await valuesOf(page)).exp, "0326");
+  }));
+
+  it("drops the slash from MM/YYYY in a 6-character box, unless the year comes first", () => withShop(`
+    <input name="a" maxlength="6"><input name="b" maxlength="6" placeholder="yyyymm">
+    <input name="c" maxlength="6" placeholder="年月">`, async (page) => {
+    const results = await fillWithPlan(page, ["a", "b", "c"].map((name) => ({ name, role: "exp_mmyyyy", part_index: 0 })));
+    assert.deepEqual(results.map((r) => r.reason), [undefined, "too long", "too long"]);
+    assert.deepEqual(await valuesOf(page), { a: "032026", b: "", c: "" });
   }));
 
   it("reports a value that doesn't fit instead of cutting it short", () => withShop('<input name="n" maxlength="12">', async (page) => {
