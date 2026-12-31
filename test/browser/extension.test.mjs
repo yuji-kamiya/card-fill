@@ -211,6 +211,20 @@ describe("overlay", () => {
     assert.equal(await shop.getAttribute("#ccfill-number", "placeholder"), "");
   });
 
+  it("forgets the card with Remember unticked even if the page navigates before the fill is done", async () => {
+    await shop.reload();
+    await ext.sendFromTab(SHOP, { type: "remember", card: TEST_CARD });
+    await ext.showOverlay(SHOP);
+    await shop.waitForFunction(() => document.querySelector("#ccfill-remember")?.checked);
+    await shop.uncheck("#ccfill-remember");
+    const asked = new Promise((resolve) => api.replyWith(() => { resolve(); return NO_ANSWER; }));
+    await shop.click(overlay(".cf-submit"));
+    await asked;
+    await shop.reload();
+    assert.deepEqual(await ext.sendFromTab(SHOP, { type: "getRemembered" }), { ok: true, remembered: null });
+    await ext.stopWorker(); // drops the request still open
+  });
+
   it("replaces a look-alike that the page put up under its ids", async () => {
     await shop.evaluate(() => document.querySelector("#ccfill-overlay")?.remove());
     await shop.evaluate(() => document.body.insertAdjacentHTML("beforeend",

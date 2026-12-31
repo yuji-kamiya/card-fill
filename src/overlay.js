@@ -271,13 +271,15 @@
     setBusy(true);
     let res;
     try {
-      res = await send({ type: "fill", card, useRemembered });
+      res = await send({ type: "fill", card, useRemembered, forget: !remember.checked });
     } catch (err) {
       // The background worker was stopped before it answered: a failed fill like any other.
       console.error("Card Fill: no answer to fill", String(err?.message || err));
     }
     try {
       if (!remember.checked) {
+        // The fill has normally forgotten the card already. This confirms it, and still
+        // forgets it if the worker stopped before it could.
         const forgot = await send({ type: "forget" });
         // The form may stay open, so stop offering a card that is gone.
         if (forgot?.ok) {
