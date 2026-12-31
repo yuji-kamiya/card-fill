@@ -220,6 +220,7 @@ describe("overlay", () => {
     const asked = new Promise((resolve) => api.replyWith(() => { resolve(); return NO_ANSWER; }));
     await shop.click(overlay(".cf-submit"));
     await asked;
+    assert.ok(await shop.isDisabled("#ccfill-remember"), "it can't change under a fill in progress");
     await shop.reload();
     assert.deepEqual(await ext.sendFromTab(SHOP, { type: "getRemembered" }), { ok: true, remembered: null });
     await ext.stopWorker(); // drops the request still open

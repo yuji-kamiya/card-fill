@@ -208,6 +208,7 @@
   const failedText = t("errGeneric");
   const setBusy = (busy) => {
     submit.disabled = busy;
+    remember.disabled = busy; // the fill in progress already acts on it
     submit.replaceChildren(...(busy ? [el("span", { class: "cf-spin" }), el("span", { text: busyText })] : [submitText]));
   };
 
@@ -281,9 +282,9 @@
     }
     try {
       if (!remember.checked) {
-        // The fill has normally forgotten the card already. This confirms it, and still
-        // forgets it if the worker stopped before it could.
-        const forgot = await send({ type: "forget" });
+        // An answered fill has forgotten the card already. Asking again could remove one that
+        // another tab has saved since.
+        const forgot = res ? { ok: true } : await send({ type: "forget" });
         // The form may stay open, so stop offering a card that is gone.
         if (forgot?.ok) {
           remembered = null;
