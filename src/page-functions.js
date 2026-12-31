@@ -160,9 +160,9 @@ export function fillFields(runToken, items) {
     // an empty value are placeholders, whose text can hold a number too ("全12か月").
     const byText = options.find((o) => o.value !== "" && soleNumber(o.text) === month);
     if (byText) return byText;
-    const values = options.map((o) => soleNumber(o.value));
-    // A 0 without a 12 means January is 0, so a value would give the wrong month.
-    if (values.includes(0) && !values.includes(12)) return undefined;
+    const values = options.map((o) => (o.value.trim().startsWith("-") ? NaN : soleNumber(o.value)));
+    // Without a 12 the values count from 0, so they would give the wrong month.
+    if (!values.includes(12)) return undefined;
     return options[values.indexOf(month)];
   };
 
@@ -187,10 +187,10 @@ export function fillFields(runToken, items) {
     }
     // "MM/YY" in a 4-character box: drop the slash.
     if (item.role === "exp_mmyy" && input.maxLength === 4) return item.value.replace("/", "");
-    // Likewise "MM/YYYY" in 6 characters, unless the box wants the year first.
+    // Likewise "MM/YYYY" in 6 characters, but only where the box says the month comes first.
     if (item.role === "exp_mmyyyy" && input.maxLength === 6) {
       const placeholder = (input.getAttribute("placeholder") || "").normalize("NFKC").trim();
-      if (!/^(YYYY|年)/i.test(placeholder)) return item.value.replace("/", "");
+      if (/^(MM|月)/i.test(placeholder)) return item.value.replace("/", "");
     }
     return item.value;
   };

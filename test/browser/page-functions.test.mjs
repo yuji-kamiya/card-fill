@@ -153,6 +153,20 @@ describe("fillFields", () => {
     assert.equal((await valuesOf(page)).m, "0");
   }));
 
+  for (const [what, options] of [
+    ["0-based values without January", menu((n, name) => [n - 1, name]).slice(1)],
+    ["0-based values and numbered text without January", menu((n) => [n - 1, two(n)]).slice(1)],
+    ["a placeholder of value -1 and no January", [["-1", "Month"], ...menu((n, name) => [n, name]).slice(1)]],
+  ]) {
+    it(`doesn't pick another month for January from a menu with ${what}`, () => withShop(`
+      <select name="m">${options.map(([v, t]) => `<option value="${v}">${t}</option>`).join("")}</select>`, async (page) => {
+      const before = (await valuesOf(page)).m;
+      const [result] = await fillWithPlan(page, [{ name: "m", role: "exp_month", part_index: 0 }], { ...CARD, expMonth: 1 });
+      assert.equal(result.reason, "no matching option");
+      assert.equal((await valuesOf(page)).m, before);
+    }));
+  }
+
   it("writes YYYY-MM into a month input", () => withShop(`
     <input type="month" name="a"><input type="month" name="b">`, async (page) => {
     const results = await fillWithPlan(page, [
@@ -186,9 +200,9 @@ describe("fillFields", () => {
     assert.equal((await valuesOf(page)).exp, "0326");
   }));
 
-  it("drops the slash from MM/YYYY in a 6-character box, unless the year comes first", () => withShop(`
-    <input name="a" maxlength="6"><input name="b" maxlength="6" placeholder="yyyymm">
-    <input name="c" maxlength="6" placeholder="年月">`, async (page) => {
+  it("drops the slash from MM/YYYY in a 6-character box only where the month comes first", () => withShop(`
+    <input name="a" maxlength="6" placeholder="MMYYYY"><input name="b" maxlength="6" placeholder="202803">
+    <input name="c" maxlength="6">`, async (page) => {
     const results = await fillWithPlan(page, ["a", "b", "c"].map((name) => ({ name, role: "exp_mmyyyy", part_index: 0 })));
     assert.deepEqual(results.map((r) => r.reason), [undefined, "too long", "too long"]);
     assert.deepEqual(await valuesOf(page), { a: "032026", b: "", c: "" });
