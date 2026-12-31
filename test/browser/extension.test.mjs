@@ -39,6 +39,7 @@ describe("overlay", () => {
     await shop.click(overlay(".cf-submit"));
     await shop.waitForFunction(() => !document.querySelector("#ccfill-overlay .cf-submit")?.disabled);
   };
+  const invalid = () => shop.$$eval(overlay("[aria-invalid=true]"), (els) => els.map((e) => e.id));
   before(async () => {
     ext = await launchExtension({ lang: "ja", pages: { "https://shop.example.com": CHECKOUT_HTML } });
     shop = await ext.open(SHOP);
@@ -66,8 +67,7 @@ describe("overlay", () => {
 
   it("marks missing fields instead of explaining, and sends nothing", async () => {
     await shop.click(overlay(".cf-submit"));
-    const invalid = await shop.$$eval(overlay("[aria-invalid=true]"), (els) => els.map((e) => e.id));
-    assert.deepEqual(invalid, ["ccfill-number", "ccfill-month", "ccfill-year"]);
+    assert.deepEqual(await invalid(), ["ccfill-number", "ccfill-month", "ccfill-year"]);
     assert.equal(await shop.textContent(overlay(".cf-msg")), "");
     assert.equal(api.requests.length, 0);
   });
@@ -110,6 +110,30 @@ describe("overlay", () => {
     assert.ok(await shop.isChecked("#ccfill-remember"));
   });
 
+  it("marks the bad half of a new expiry for the remembered card, and sends nothing", async () => {
+    for (const [month, year, bad] of [
+      ["3", "", "ccfill-year"],
+      ["", "2027", "ccfill-month"],
+      ["3", "202", "ccfill-year"],
+    ]) {
+      await shop.selectOption("#ccfill-month", month);
+      await shop.fill("#ccfill-year", year);
+      await submitAndWait();
+      assert.deepEqual(await invalid(), [bad], `month "${month}", year "${year}"`);
+    }
+    assert.equal(api.requests.length, 0);
+  });
+
+  it("clears old marks when the expiry is left to the remembered card again", async () => {
+    await shop.selectOption("#ccfill-month", "3");
+    await shop.fill("#ccfill-year", "");
+    await submitAndWait();
+    await shop.selectOption("#ccfill-month", "");
+    await submitAndWait();
+    assert.equal(api.requests.length, 1);
+    assert.deepEqual(await invalid(), []);
+  });
+
   it("fills from the remembered card when the number is left empty", async () => {
     await shop.evaluate(() => document.querySelectorAll("table input").forEach((e) => { e.value = ""; }));
     api.replyWith(answerFor(SPLIT_PLAN.filter((a) => a.name !== "sc")));
@@ -147,6 +171,22 @@ describe("overlay", () => {
     assert.equal(await shop.locator("#ccfill-overlay").count(), 0);
     assert.equal(await shop.inputValue('input[name="cn1"]'), "4111");
     assert.deepEqual(await ext.sendFromTab(SHOP, { type: "getRemembered" }), { ok: true, remembered: null });
+  });
+
+  it("stops offering the remembered card once a failed fill has forgotten it", async () => {
+    await ext.sendFromTab(SHOP, { type: "remember", card: TEST_CARD });
+    await ext.showOverlay(SHOP);
+    await shop.waitForFunction(() => document.querySelector("#ccfill-remember")?.checked);
+    await shop.uncheck("#ccfill-remember");
+    await submitAndWait();
+    assert.equal(await shop.textContent(overlay(".cf-msg")), "APIキーが無効です");
+    assert.deepEqual(await ext.sendFromTab(SHOP, { type: "getRemembered" }), { ok: true, remembered: null });
+    assert.equal(await shop.getAttribute("#ccfill-number", "placeholder"), "");
+
+    await submitAndWait();
+    assert.deepEqual(await invalid(), ["ccfill-number", "ccfill-month", "ccfill-year"]);
+    assert.equal(await shop.textContent(overlay(".cf-msg")), "");
+    assert.equal(api.requests.length, 1);
   });
 
   it("replaces a look-alike that the page put up under its ids", async () => {

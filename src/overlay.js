@@ -246,10 +246,12 @@
     let expYear = year.value.trim();
     if (/^\d{2}$/.test(expYear)) expYear = `20${expYear}`;
 
-    // Mark bad fields instead of explaining.
+    // Mark bad fields instead of explaining. A remembered card has its own expiry, but once
+    // part of a new one is typed, the rest is needed too.
+    for (const control of [number, month, year]) control.removeAttribute("aria-invalid");
     const bad = [];
-    if (!useRemembered) {
-      if (digits.length < MIN_DIGITS || digits.length > MAX_DIGITS) bad.push(number);
+    if (!useRemembered && (digits.length < MIN_DIGITS || digits.length > MAX_DIGITS)) bad.push(number);
+    if (!useRemembered || month.value || expYear) {
       if (!month.value) bad.push(month);
       if (!/^\d{4}$/.test(expYear)) bad.push(year);
     }
@@ -261,8 +263,7 @@
 
     // With a remembered card, anything typed here (a newer expiry, the CVC, the name)
     // takes precedence over what was remembered.
-    const typedExpiry = month.value && /^\d{4}$/.test(expYear)
-      ? { expMonth: Number(month.value), expYear: Number(expYear) } : {};
+    const typedExpiry = month.value ? { expMonth: Number(month.value), expYear: Number(expYear) } : {};
     const card = useRemembered
       ? { ...typedExpiry, cvc: cvc.value.trim(), name: name.value.trim() }
       : { number: digits, ...typedExpiry, cvc: cvc.value.trim(), name: name.value.trim() };
@@ -271,8 +272,14 @@
     let res;
     try {
       res = await send({ type: "fill", card, useRemembered });
-      if (!remember.checked) await send({ type: "forget" });
-      else if (!useRemembered) await send({ type: "remember", card });
+      if (!remember.checked) {
+        const forgot = await send({ type: "forget" });
+        // The form may stay open, so stop offering a card that is gone.
+        if (forgot?.ok) {
+          remembered = null;
+          number.placeholder = "";
+        }
+      } else if (!useRemembered) await send({ type: "remember", card });
     } catch (err) {
       res = { ok: false, error: String(err?.message || err) };
     }
