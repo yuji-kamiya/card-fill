@@ -26,13 +26,15 @@ export function collectFields(runToken) {
 
   const clean = (s, n) => (s || "").replace(/\s+/g, " ").trim().slice(0, n);
 
-  // True if the field sits in a collapsed box that hides its contents. Being scrolled out of view doesn't count: the person can scroll to it.
+  // True if the field sits in a collapsed box that hides its contents, or where no scrolling
+  // can reach. Being scrolled out of view doesn't count: the person can scroll to it.
   const isCutAway = (el) => {
     const containsFixed = (s) =>
       [s.transform, s.translate, s.rotate, s.scale, s.perspective, s.filter, s.backdropFilter].some((v) => v && v !== "none")
       || /transform|translate|rotate|scale|perspective|filter/.test(s.willChange);
     let position = "static"; // of the box whose containing block we are looking for
     let sizesKnown = true;
+    let { left, right, top, bottom } = el.getBoundingClientRect();
     for (let node = el; node; node = node.assignedSlot || node.parentElement || node.parentNode?.host) {
       const s = getComputedStyle(node);
       if (s.display === "contents") continue; // has no box
@@ -49,17 +51,44 @@ export function collectFields(runToken) {
         && (isInline || !containsFixed(s));
       if (!escapes) {
         position = s.position;
-        // The overflow of <body> and <html> goes to the viewport, so their own size says nothing.
-        const isRoot = node === document.body || node === document.documentElement;
+        // The overflow of <html> goes to the viewport, or <body>'s if <html> has none, so their
+        // own size says nothing.
+        const isRoot = node === document.documentElement
+          || (node === document.body && getComputedStyle(document.documentElement).overflowX === "visible");
         if (!isInline && !isRoot && sizesKnown) {
           if (s.overflowX !== "visible" && node.clientWidth < MIN_SIZE_PX) return true;
           if (s.overflowY !== "visible" && node.clientHeight < MIN_SIZE_PX) return true;
         }
+        // A scroll box can bring in what lies in its scroll area. From there on, its own place
+        // counts. overflow:hidden doesn't: only scripts can scroll it.
+        if (!isInline && !isRoot) {
+          const box = node.getBoundingClientRect();
+          const isFlex = s.display.endsWith("flex");
+          if (/auto|scroll/.test(s.overflowX)) {
+            const view = box.left + node.clientLeft;
+            // Right-to-left and reversed boxes start at the far end and scroll backwards.
+            const isBackwards = (s.direction === "rtl") !== (isFlex && s.flexDirection === "row-reverse");
+            const start = view - node.scrollLeft - (isBackwards ? node.scrollWidth - node.clientWidth : 0);
+            if (right <= start || (sizesKnown && left >= start + node.scrollWidth)) return true;
+            left = view;
+            right = view + node.clientWidth;
+          }
+          if (/auto|scroll/.test(s.overflowY)) {
+            const view = box.top + node.clientTop;
+            const isBackwards = isFlex && s.flexDirection === "column-reverse";
+            const start = view - node.scrollTop - (isBackwards ? node.scrollHeight - node.clientHeight : 0);
+            if (bottom <= start || (sizesKnown && top >= start + node.scrollHeight)) return true;
+            top = view;
+            bottom = view + node.clientHeight;
+          }
+        }
       }
       // Open modals and popovers are drawn above the page, outside their ancestors.
-      if (node.matches(":modal, :popover-open")) return false;
+      if (node.matches(":modal, :popover-open")) break;
     }
-    return false;
+    const docW = Math.max(document.documentElement.scrollWidth, innerWidth);
+    const docH = Math.max(document.documentElement.scrollHeight, innerHeight);
+    return right + scrollX <= 0 || bottom + scrollY <= 0 || left + scrollX >= docW || top + scrollY >= docH;
   };
 
   // Anything a person can't see is skipped: hidden (also through a parent), see-through,
@@ -67,12 +96,7 @@ export function collectFields(runToken) {
   const isVisible = (el) => {
     if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const r = el.getBoundingClientRect();
-    if (r.width < MIN_SIZE_PX || r.height < MIN_SIZE_PX) return false;
-    const docW = Math.max(document.documentElement.scrollWidth, innerWidth);
-    const docH = Math.max(document.documentElement.scrollHeight, innerHeight);
-    const left = r.left + scrollX;
-    const top = r.top + scrollY;
-    return left + r.width > 0 && top + r.height > 0 && left < docW && top < docH && !isCutAway(el);
+    return r.width >= MIN_SIZE_PX && r.height >= MIN_SIZE_PX && !isCutAway(el);
   };
 
   // Text of the sibling nodes right before / after the element (e.g. "-", "/20", "(月 / 年)").
@@ -178,6 +202,7 @@ export function fillFields(runToken, items) {
       || /transform|translate|rotate|scale|perspective|filter/.test(s.willChange);
     let position = "static"; // of the box whose containing block we are looking for
     let sizesKnown = true;
+    let { left, right, top, bottom } = el.getBoundingClientRect();
     for (let node = el; node; node = node.assignedSlot || node.parentElement || node.parentNode?.host) {
       const s = getComputedStyle(node);
       if (s.display === "contents") continue; // has no box
@@ -194,27 +219,49 @@ export function fillFields(runToken, items) {
         && (isInline || !containsFixed(s));
       if (!escapes) {
         position = s.position;
-        // The overflow of <body> and <html> goes to the viewport, so their own size says nothing.
-        const isRoot = node === document.body || node === document.documentElement;
+        // The overflow of <html> goes to the viewport, or <body>'s if <html> has none, so their
+        // own size says nothing.
+        const isRoot = node === document.documentElement
+          || (node === document.body && getComputedStyle(document.documentElement).overflowX === "visible");
         if (!isInline && !isRoot && sizesKnown) {
           if (s.overflowX !== "visible" && node.clientWidth < MIN_SIZE_PX) return true;
           if (s.overflowY !== "visible" && node.clientHeight < MIN_SIZE_PX) return true;
         }
+        // A scroll box can bring in what lies in its scroll area. From there on, its own place
+        // counts. overflow:hidden doesn't: only scripts can scroll it.
+        if (!isInline && !isRoot) {
+          const box = node.getBoundingClientRect();
+          const isFlex = s.display.endsWith("flex");
+          if (/auto|scroll/.test(s.overflowX)) {
+            const view = box.left + node.clientLeft;
+            // Right-to-left and reversed boxes start at the far end and scroll backwards.
+            const isBackwards = (s.direction === "rtl") !== (isFlex && s.flexDirection === "row-reverse");
+            const start = view - node.scrollLeft - (isBackwards ? node.scrollWidth - node.clientWidth : 0);
+            if (right <= start || (sizesKnown && left >= start + node.scrollWidth)) return true;
+            left = view;
+            right = view + node.clientWidth;
+          }
+          if (/auto|scroll/.test(s.overflowY)) {
+            const view = box.top + node.clientTop;
+            const isBackwards = isFlex && s.flexDirection === "column-reverse";
+            const start = view - node.scrollTop - (isBackwards ? node.scrollHeight - node.clientHeight : 0);
+            if (bottom <= start || (sizesKnown && top >= start + node.scrollHeight)) return true;
+            top = view;
+            bottom = view + node.clientHeight;
+          }
+        }
       }
       // Open modals and popovers are drawn above the page, outside their ancestors.
-      if (node.matches(":modal, :popover-open")) return false;
+      if (node.matches(":modal, :popover-open")) break;
     }
-    return false;
+    const docW = Math.max(document.documentElement.scrollWidth, innerWidth);
+    const docH = Math.max(document.documentElement.scrollHeight, innerHeight);
+    return right + scrollX <= 0 || bottom + scrollY <= 0 || left + scrollX >= docW || top + scrollY >= docH;
   };
   const isVisible = (el) => {
     if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const r = el.getBoundingClientRect();
-    if (r.width < MIN_SIZE_PX || r.height < MIN_SIZE_PX) return false;
-    const docW = Math.max(document.documentElement.scrollWidth, innerWidth);
-    const docH = Math.max(document.documentElement.scrollHeight, innerHeight);
-    const left = r.left + scrollX;
-    const top = r.top + scrollY;
-    return left + r.width > 0 && top + r.height > 0 && left < docW && top < docH && !isCutAway(el);
+    return r.width >= MIN_SIZE_PX && r.height >= MIN_SIZE_PX && !isCutAway(el);
   };
   const digitsOf = (s) => parseInt(String(s).replace(/\D/g, ""), 10);
   const pad2 = (n) => String(n).padStart(2, "0");

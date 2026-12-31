@@ -25,6 +25,9 @@ const SPLIT_PLAN = [
   { name: "sc", role: "cvc", part_index: 0 },
 ];
 
+// An app layout where the document itself never scrolls.
+const SHELL = "<style>html,body{height:100vh;margin:0;overflow:hidden}</style>";
+
 after(closeBrowser);
 
 it("collectFields and fillFields use the same visibility check", () => {
@@ -91,6 +94,13 @@ describe("collectFields", () => {
     ["in a collapsed grid row", '<div style="display:grid;grid-template-rows:0fr"><div style="overflow:hidden;min-height:0"><input name="hidden-g"></div></div>'],
     ["absolute in a positioned collapsed box", '<div style="height:0;overflow:hidden;position:relative"><input name="hidden-a" style="position:absolute;top:0"></div>'],
     ["fixed in a transformed collapsed box", '<div style="height:0;overflow:hidden;transform:translateX(0)"><input name="hidden-f" style="position:fixed;top:0"></div>'],
+    ["pushed left of a scroll box", '<div style="position:relative;height:60px;overflow:auto"><input name="hidden-l" style="position:absolute;left:-9999px;width:200px"></div>'],
+    ["just left of a scroll box in the middle of the page", '<div style="position:relative;margin-left:500px;height:60px;overflow:auto"><input name="hidden-n" style="position:absolute;left:-300px;width:200px"></div>'],
+    ["above a scroll box", '<div style="position:relative;margin-top:300px;height:60px;overflow:auto"><input name="hidden-u" style="position:absolute;top:-100px"></div>'],
+    ["right of a right-to-left scroll box", '<div dir="rtl" style="position:relative;width:300px;height:60px;overflow:auto"><input name="hidden-r" style="position:absolute;left:400px;width:200px"></div>'],
+    ["in a scroll box pushed off-screen", '<div style="position:absolute;left:-9999px;width:300px;height:60px;overflow:auto"><input name="hidden-b"></div>'],
+    ["fixed off-screen, escaping a scroll box", '<div style="position:relative;height:60px;overflow:auto"><div style="height:9000px"></div><input name="hidden-x" style="position:fixed;top:5000px"></div>'],
+    ["absolute off-screen, escaping a scroll box", '<div style="position:relative;height:100px;overflow:hidden"><div style="height:60px;overflow:auto"><div style="height:9000px"></div><input name="hidden-e" style="position:absolute;top:5000px"></div></div>'],
     ["disabled", '<input name="hidden5" disabled>'],
     ["read-only", '<input name="hidden6" readonly>'],
   ]) {
@@ -116,6 +126,14 @@ describe("collectFields", () => {
     ["in a rounded clip-path", '<div style="clip-path:inset(0 round 8px)"><input name="NAME"></div>'],
     ["half faded in", '<div style="opacity:0.5"><input name="NAME"></div>'],
     ["far down in a content-visibility:auto section", '<div style="height:20000px"></div><div style="overflow:hidden"><section style="content-visibility:auto;overflow:hidden"><input name="NAME"></section></div>'],
+    ["below the fold of a 100vh app shell", `${SHELL}<main style="height:100%;overflow:auto"><div style="height:3000px"></div><input name="NAME"></main>`],
+    ["below the fold of a <body> that scrolls by itself", '<style>html{height:100vh;overflow:hidden}body{height:100%;margin:0;overflow:auto}</style><div style="height:3000px"></div><input name="NAME">'],
+    ["below the fold of a scrolling modal", `${SHELL}<dialog style="height:300px;overflow:auto"><button>x</button><div style="height:3000px"></div><input name="NAME"></dialog>`],
+    ["far right in a box that scrolls sideways", `${SHELL}<div style="overflow-x:auto"><div style="width:5000px"><input name="NAME" style="margin-left:4000px"></div></div>`],
+    ["far left in a right-to-left box that scrolls sideways", `${SHELL}<div dir="rtl" style="overflow-x:auto"><div style="width:5000px"><input name="NAME" style="margin-right:4000px"></div></div>`],
+    ["in nested scroll boxes, below the fold of both", `${SHELL}<main style="height:100%;overflow:auto"><div style="height:3000px"></div><div style="height:200px;overflow:auto"><div style="height:3000px"></div><input name="NAME"></div></main>`],
+    ["above the fold of a bottom-up scroll box", `${SHELL}<main style="height:100%;overflow:auto;display:flex;flex-direction:column-reverse"><div style="flex:none;height:3000px"></div><div><input name="NAME"></div></main>`],
+    ["in a content-visibility:auto section of an app shell", `${SHELL}<main style="height:100%;overflow:auto"><div style="height:9000px"></div><section style="content-visibility:auto"><input name="NAME"></section></main>`],
     ["in an open modal inside a collapsed box", '<div style="height:0;overflow:hidden;transform:translateX(0)"><dialog><input name="NAME"></dialog></div>'],
   ]) {
     it(`keeps a field that is ${what}`, async () => {
@@ -184,6 +202,13 @@ describe("fillFields", () => {
       q: "", cn1: "4111", cn2: "1111", cn3: "1111", cn4: "1111", em: "03", ey: "2026", sc: "123", pay: "1回", trap: "",
     });
   }));
+
+  it("fills a field below the fold of an app shell", () => withShop(
+    `${SHELL}<main style="height:100%;overflow:auto"><div style="height:3000px"></div><input name="sc"></main>`, async (page) => {
+      const results = await fillWithPlan(page, [{ name: "sc", role: "cvc", part_index: 0 }]);
+      assert.ok(results.every((r) => r.ok), JSON.stringify(results));
+      assert.deepEqual(await valuesOf(page), { sc: "123" });
+    }));
 
   it("picks month and year options by their text when the values don't say", () => withShop(`
     <select name="m"><option value="a">--</option><option value="b">3月</option></select>
