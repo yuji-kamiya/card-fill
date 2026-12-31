@@ -82,6 +82,13 @@ export async function launchExtension({ lang = "en", pages = {} } = {}) {
       });
       return result;
     }, { url, message }),
+    /** Stops the background worker, as Chrome does when a message goes unanswered for too long. */
+    stopWorker: async () => {
+      const cdp = await context.newCDPSession(control);
+      await cdp.send("ServiceWorker.enable");
+      await cdp.send("ServiceWorker.stopAllWorkers");
+      await cdp.detach();
+    },
     close: () => context.close(),
   };
 }

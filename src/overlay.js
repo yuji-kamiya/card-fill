@@ -272,6 +272,11 @@
     let res;
     try {
       res = await send({ type: "fill", card, useRemembered });
+    } catch (err) {
+      // The background worker was stopped before it answered: a failed fill like any other.
+      console.error("Card Fill: no answer to fill", String(err?.message || err));
+    }
+    try {
       if (!remember.checked) {
         const forgot = await send({ type: "forget" });
         // The form may stay open, so stop offering a card that is gone.
@@ -281,7 +286,8 @@
         }
       } else if (!useRemembered) await send({ type: "remember", card });
     } catch (err) {
-      res = { ok: false, error: String(err?.message || err) };
+      console.error("Card Fill: could not update the remembered card", String(err?.message || err));
+      res = undefined;
     }
     setBusy(false);
 

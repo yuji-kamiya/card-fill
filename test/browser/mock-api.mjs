@@ -39,6 +39,9 @@ export const INVALID_KEY = {
   body: { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } },
 };
 
+/** As a reply: leaves the request open, like a stalled network. */
+export const NO_ANSWER = Symbol("no answer");
+
 /** Each API's model list, as GET /v1/models returns it. */
 export const MODEL_LISTS = {
   anthropic: (models) => ({ data: models, has_more: false, first_id: models[0]?.id ?? null, last_id: models.at(-1)?.id ?? null }),
@@ -46,7 +49,7 @@ export const MODEL_LISTS = {
 };
 
 /**
- * Starts the mock on the build's port. `reply(request)` returns { status, body } or a body.
+ * Starts the mock on the build's port. `reply(request)` returns { status, body }, a body or NO_ANSWER.
  * Every request body is kept in `requests` for assertions.
  * Model lists (GET /v1/models) are answered by `listWith(api => body)` and counted in
  * `listings` as { api, key }.
@@ -106,6 +109,7 @@ function answerWith(res, errors, answer) {
 }
 
 function send(res, answer) {
+  if (answer === NO_ANSWER) return;
   // { status, body } sets the HTTP status; anything else is the body (OpenAI bodies have a "status" of their own).
   const { status = 200, body = answer } = typeof answer.status === "number" && "body" in answer ? answer : {};
   const json = JSON.stringify(body); // before the headers go out, in case it throws
