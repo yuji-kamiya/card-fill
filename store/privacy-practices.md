@@ -25,13 +25,13 @@ No. All code is packaged in the extension. The Anthropic and OpenAI SDKs are bun
 |---|---|---|
 | Personally identifiable information | No | The cardholder name is filled locally and never transmitted. |
 | Health information | No | |
-| Financial and payment information | **Handled locally, not transmitted** | Card number, expiry, security code and name are typed or autofilled by the user, filled into the page on the device, and never sent to the developer, Anthropic, OpenAI, or anyone else. Only if the user opts in, the number, expiry and name are kept in memory until the browser closes; the security code never is, and a remembered number is never handed back to web pages. Tick this category if the dashboard treats on-device handling as use. |
-| Authentication information | **Yes (stored locally)** | The user's own API keys for Anthropic and/or OpenAI, stored in `chrome.storage.local`; each is sent only to its own API (`api.anthropic.com` or `api.openai.com`) to authenticate the user's requests, including fetching the list of available models when Settings is opened. |
+| Financial and payment information | **Handled locally, not transmitted** | Card number, expiry, security code and name are typed or autofilled by the user, filled into the page on the device, and never sent to the developer, Anthropic, OpenAI, or anyone else. Only if the user opts in, the number, expiry and name are kept in memory until the browser closes; the security code never is, and the card form shows only the last four digits of a remembered number, which goes into the shop's fields only when the user clicks Fill. Tick this category if the dashboard treats on-device handling as use. |
+| Authentication information | **Yes (stored locally)** | The user's own API keys for Anthropic and/or OpenAI, stored in `chrome.storage.local`; each is sent only to its own API (`api.anthropic.com` or `api.openai.com`) to authenticate the user's requests, including fetching the list of available models when Settings is opened or a key is entered. |
 | Personal communications | No | |
 | Location | No | |
 | Web history | **Yes (minimal)** | The hostnames of the current page and of any payment frames in it (for example `shop.example.com`, no path or query) are sent with the form description to the AI service of the model the user chose (Anthropic or OpenAI), only when the user clicks Fill. |
 | User activity | No | |
-| Website content | **Yes** | Descriptions of the visible form fields on the current page (labels, names, placeholders, nearby text, dropdown options) are sent to the AI service of the model the user chose (Anthropic or OpenAI), only when the user clicks Fill, to identify which fields are card fields. Values typed into the page are not sent. |
+| Website content | **Yes** | Descriptions of the visible form fields on the current page (labels, names, placeholders, nearby text, dropdown options) are sent to the AI service of the model the user chose (Anthropic or OpenAI), only when the user clicks Fill, to identify which fields are card fields. Values typed into form fields are not sent, and details of the card being filled that the page displays as text are blanked out first. |
 
 ## Certifications (tick all three)
 
