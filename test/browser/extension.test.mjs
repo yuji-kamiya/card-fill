@@ -329,6 +329,38 @@ describe("settings", () => {
     assert.deepEqual(await options(), ["claude-next-6", "claude-opus-5-5", "gpt-7"]);
   });
 
+  it("keeps both lists when they arrive at the same time", async () => {
+    api.listWith((which) => LISTS[which]);
+    await page().evaluate(() => chrome.storage.local.remove("modelLists"));
+    // Hold the first read until a second one starts, or for a second if none does, so
+    // that reads and writes that can overlap always do.
+    await ext.worker.evaluate(() => {
+      const { local } = chrome.storage;
+      const get = local.get;
+      let reads = 0;
+      let secondRead;
+      const overlap = new Promise((resolve) => { secondRead = resolve; });
+      local.get = async (...args) => {
+        const stored = await get.apply(local, args);
+        if (++reads === 2) secondRead();
+        await Promise.race([overlap, new Promise((r) => setTimeout(r, 1000))]);
+        return stored;
+      };
+      globalThis.restoreGet = () => { local.get = get; };
+    });
+    try {
+      const replies = await page().evaluate(() => Promise.all([
+        chrome.runtime.sendMessage({ type: "listModels", provider: "anthropic", apiKey: "sk-ant-test" }),
+        chrome.runtime.sendMessage({ type: "listModels", provider: "openai", apiKey: "sk-o" }),
+      ]));
+      assert.deepEqual(replies.map((r) => r.ok), [true, true]);
+    } finally {
+      await ext.worker.evaluate(() => globalThis.restoreGet());
+    }
+    const { modelLists } = await page().evaluate(() => chrome.storage.local.get("modelLists"));
+    assert.deepEqual(Object.keys(modelLists).sort(), ["anthropic", "openai"]);
+  });
+
   it("answers model-list requests from Settings only", async () => {
     api.listWith((which) => LISTS[which]);
     const reply = await ext.sendFromTab(SHOP, { type: "listModels", provider: "openai", apiKey: "sk-o" });

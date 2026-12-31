@@ -47,6 +47,7 @@ export async function launchExtension({ lang = "en", pages = {} } = {}) {
 
   return {
     context,
+    worker,
     control,
     open: async (url) => {
       const page = await context.newPage();

@@ -87,13 +87,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
+// Settings asks for both providers at once. Their lists share one storage entry, so it is
+// updated one at a time; otherwise one list would overwrite the other.
+let modelListsQueue = Promise.resolve();
+
 // Fetches the provider's current models with the key typed in Settings and keeps them, so
 // new models are offered without an update of the extension.
 async function refreshModels(provider, apiKey) {
   if (!PROVIDERS[provider] || !apiKey) throw new FillError("errNoKey");
   const models = await listModels({ provider, apiKey, baseURL: API_BASE_URLS[provider] });
-  const { modelLists = {} } = await chrome.storage.local.get("modelLists");
-  await chrome.storage.local.set({ modelLists: { ...modelLists, [provider]: models } });
+  const saved = modelListsQueue.then(async () => {
+    const { modelLists = {} } = await chrome.storage.local.get("modelLists");
+    await chrome.storage.local.set({ modelLists: { ...modelLists, [provider]: models } });
+  });
+  modelListsQueue = saved.catch(() => {}); // a failed save must not block the next one
+  await saved;
   return models;
 }
 
