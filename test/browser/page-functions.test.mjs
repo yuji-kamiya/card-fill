@@ -27,6 +27,15 @@ const SPLIT_PLAN = [
 
 after(closeBrowser);
 
+it("collectFields and fillFields use the same visibility check", () => {
+  const checkOf = (fn) => ["isCutAway", "isVisible"].map((name) => {
+    const source = fn.toString();
+    const start = source.indexOf(`const ${name} =`);
+    return source.slice(start, source.indexOf("\n  };", start));
+  });
+  assert.deepEqual(checkOf(collectFields), checkOf(fillFields));
+});
+
 describe("collectFields", () => {
   let page, close;
   const collect = () => callInPage(page, collectFields, TOKEN);
@@ -74,6 +83,14 @@ describe("collectFields", () => {
     ["inside a see-through parent", '<div style="opacity:0"><input name="hidden2"></div>'],
     ["inside an invisible parent", '<div style="visibility:hidden"><input name="hidden3"></div>'],
     ["shrunk to a dot", '<input name="hidden4" style="width:1px;height:1px;padding:0;border:0">'],
+    ["in a box of no height", '<div style="height:0;overflow:hidden"><input name="hidden-h"></div>'],
+    ["in a box of no width", '<div style="width:0;overflow:hidden"><input name="hidden-w"></div>'],
+    ["in a scroll box of no height", '<div style="height:0;overflow:auto"><input name="hidden-s"></div>'],
+    ["in an overflow:clip box of no height", '<div style="height:0;overflow-y:clip"><input name="hidden-c"></div>'],
+    ["deep inside a collapsed box", '<div style="height:0;overflow:hidden"><div><p><span><input name="hidden-d"></span></p></div></div>'],
+    ["in a collapsed grid row", '<div style="display:grid;grid-template-rows:0fr"><div style="overflow:hidden;min-height:0"><input name="hidden-g"></div></div>'],
+    ["absolute in a positioned collapsed box", '<div style="height:0;overflow:hidden;position:relative"><input name="hidden-a" style="position:absolute;top:0"></div>'],
+    ["fixed in a transformed collapsed box", '<div style="height:0;overflow:hidden;transform:translateX(0)"><input name="hidden-f" style="position:fixed;top:0"></div>'],
     ["disabled", '<input name="hidden5" disabled>'],
     ["read-only", '<input name="hidden6" readonly>'],
   ]) {
@@ -83,6 +100,59 @@ describe("collectFields", () => {
       assert.ok(!names.some((n) => n.startsWith("hidden")), names.join(","));
     });
   }
+
+  for (const [what, markup] of [
+    ["in a half-open accordion", '<div style="height:12px;overflow:hidden"><div style="height:200px"><input name="NAME"></div></div>'],
+    ["scrolled out of view in a scroll box", '<div style="height:60px;overflow:auto"><div style="height:300px"></div><input name="NAME"></div>'],
+    ["a select in a styled wrapper", '<div style="height:30px;width:90px;overflow:hidden;border-radius:4px"><select name="NAME" style="width:120px"><option>1</option></select></div>'],
+    ["in an inline wrapper with overflow hidden", '<span style="overflow:hidden"><input name="NAME"></span>'],
+    ["in a display:contents wrapper with overflow hidden", '<div style="display:contents;overflow:hidden"><input name="NAME"></div>'],
+    ["in a wrapper of no size that doesn't clip", '<div style="width:0;height:0"><input name="NAME"></div>'],
+    ["in a wrapper of no height that clips only sideways", '<div style="height:0;overflow-x:clip"><input name="NAME"></div>'],
+    ["absolute, escaping a collapsed box", '<div style="position:relative"><div style="height:0;overflow:hidden"><input name="NAME" style="position:absolute;top:0;left:0"></div></div>'],
+    ["in a fixed panel, escaping a collapsed box", '<div style="height:0;overflow:hidden;position:relative"><div style="position:fixed;top:0;left:0"><input name="NAME"></div></div>'],
+    ["in a table row with overflow hidden", '<table><tr style="height:0;overflow:hidden"><td style="height:0;overflow:hidden"><input name="NAME"></td></tr></table>'],
+    ["in floats inside a clearfix", '<div style="overflow:hidden"><div style="float:left"><input name="NAME"></div></div>'],
+    ["in a rounded clip-path", '<div style="clip-path:inset(0 round 8px)"><input name="NAME"></div>'],
+    ["half faded in", '<div style="opacity:0.5"><input name="NAME"></div>'],
+    ["far down in a content-visibility:auto section", '<div style="height:20000px"></div><div style="overflow:hidden"><section style="content-visibility:auto;overflow:hidden"><input name="NAME"></section></div>'],
+    ["in an open modal inside a collapsed box", '<div style="height:0;overflow:hidden;transform:translateX(0)"><dialog><input name="NAME"></dialog></div>'],
+  ]) {
+    it(`keeps a field that is ${what}`, async () => {
+      const { page: own, close: closeOwn } = await openPage("https://shop.example.com/checkout", markup.replace("NAME", "shown"));
+      try {
+        await own.evaluate(() => document.querySelector("dialog")?.showModal());
+        const { fields } = await callInPage(own, collectFields, TOKEN);
+        assert.deepEqual(fields.map((f) => f.name), ["shown"]);
+      } finally {
+        await closeOwn();
+      }
+    });
+  }
+
+  it("keeps fields when <body> has no height, as in some payment iframes", async () => {
+    const { page: own, close: closeOwn } = await openPage("https://shop.example.com/checkout",
+      '<style>body{height:0;margin:0;overflow:hidden}</style><input name="shown">');
+    try {
+      const { fields } = await callInPage(own, collectFields, TOKEN);
+      assert.deepEqual(fields.map((f) => f.name), ["shown"]);
+    } finally {
+      await closeOwn();
+    }
+  });
+
+  it("looks at the boxes a slotted field is drawn in", async () => {
+    await page.evaluate(() => {
+      for (const [name, height] of [["hidden-slot", 0], ["shown-slot", 40]]) {
+        const host = document.createElement("div");
+        host.innerHTML = `<input name="${name}">`;
+        host.attachShadow({ mode: "open" }).innerHTML = `<div style="height:${height}px;overflow:hidden"><slot></slot></div>`;
+        document.body.append(host);
+      }
+    });
+    const names = (await collect()).fields.map((f) => f.name);
+    assert.ok(names.includes("shown-slot") && !names.includes("hidden-slot"), names.join(","));
+  });
 
   it("skips Card Fill's own form", async () => {
     await page.evaluate(() => document.body.insertAdjacentHTML("beforeend",
@@ -247,6 +317,21 @@ describe("fillFields", () => {
     const results = await callInPage(page, fillFields, TOKEN, [NUMBER_ITEM, { ...NUMBER_ITEM, localId: "1" }]);
     assert.deepEqual(results.map((r) => r.reason), ["not found", "hidden or disabled"]);
   }));
+
+  it("fills nothing into a form that collapsed after it was collected", () => withShop(
+    '<div id="box" style="overflow:hidden"><input name="n"></div>', async (page) => {
+      await callInPage(page, collectFields, TOKEN);
+      await page.evaluate(() => { document.getElementById("box").style.height = "0"; });
+      const [result] = await callInPage(page, fillFields, TOKEN, [NUMBER_ITEM]);
+      assert.equal(result.reason, "hidden or disabled");
+      assert.equal((await valuesOf(page)).n, "");
+    }));
+
+  it("fills a field in a half-open accordion", () => withShop(
+    '<div style="height:12px;overflow:hidden"><div style="height:200px"><input name="n"></div></div>', async (page) => {
+      const [result] = await fillWithPlan(page, [{ name: "n", role: "cc_number", part_index: 0 }]);
+      assert.ok(result.ok, JSON.stringify(result));
+    }));
 
   it("reports an empty value (such as a CVC that wasn't entered) instead of filling it", () => withShop('<input name="sc">', async (page) => {
     const [result] = await fillWithPlan(page, [{ name: "sc", role: "cvc", part_index: 0 }], { ...CARD, cvc: "" });

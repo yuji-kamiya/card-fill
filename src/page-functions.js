@@ -1,7 +1,7 @@
 // These two functions run inside the page (every frame), injected with
 // chrome.scripting.executeScript({ func, args }). They are serialized, so each must be
 // fully self-contained: no imports and no references to outer variables. That is why
-// the small visibility check appears in both.
+// the visibility check appears in both.
 //
 // The collected elements are kept in the extension's isolated world (a JavaScript scope
 // the page can't see or change, which lasts between injections), keyed by a random
@@ -26,8 +26,44 @@ export function collectFields(runToken) {
 
   const clean = (s, n) => (s || "").replace(/\s+/g, " ").trim().slice(0, n);
 
+  // True if the field sits in a collapsed box that hides its contents. Being scrolled out of view doesn't count: the person can scroll to it.
+  const isCutAway = (el) => {
+    const containsFixed = (s) =>
+      [s.transform, s.translate, s.rotate, s.scale, s.perspective, s.filter, s.backdropFilter].some((v) => v && v !== "none")
+      || /transform|translate|rotate|scale|perspective|filter/.test(s.willChange);
+    let position = "static"; // of the box whose containing block we are looking for
+    let sizesKnown = true;
+    for (let node = el; node; node = node.assignedSlot || node.parentElement || node.parentNode?.host) {
+      const s = getComputedStyle(node);
+      if (s.display === "contents") continue; // has no box
+      if (node === el) {
+        position = s.position;
+        continue;
+      }
+      // Off-screen content-visibility:auto boxes measure 0 until scrolled near, and so may their parents.
+      if (s.contentVisibility === "auto" && !el.checkVisibility({ contentVisibilityAuto: true })) sizesKnown = false;
+
+      // Overflow only clips what the box contains; fixed and absolute boxes can escape it.
+      const isInline = s.display === "inline"; // overflow and transforms don't apply
+      const escapes = (position === "fixed" || (position === "absolute" && s.position === "static"))
+        && (isInline || !containsFixed(s));
+      if (!escapes) {
+        position = s.position;
+        // The overflow of <body> and <html> goes to the viewport, so their own size says nothing.
+        const isRoot = node === document.body || node === document.documentElement;
+        if (!isInline && !isRoot && sizesKnown) {
+          if (s.overflowX !== "visible" && node.clientWidth < MIN_SIZE_PX) return true;
+          if (s.overflowY !== "visible" && node.clientHeight < MIN_SIZE_PX) return true;
+        }
+      }
+      // Open modals and popovers are drawn above the page, outside their ancestors.
+      if (node.matches(":modal, :popover-open")) return false;
+    }
+    return false;
+  };
+
   // Anything a person can't see is skipped: hidden (also through a parent), see-through,
-  // tiny, or pushed off the page. Pages sometimes plant such fields to harvest autofill.
+  // tiny, cut away, or pushed off the page. Pages sometimes plant such fields to harvest autofill.
   const isVisible = (el) => {
     if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const r = el.getBoundingClientRect();
@@ -36,7 +72,7 @@ export function collectFields(runToken) {
     const docH = Math.max(document.documentElement.scrollHeight, innerHeight);
     const left = r.left + scrollX;
     const top = r.top + scrollY;
-    return left + r.width > 0 && top + r.height > 0 && left < docW && top < docH;
+    return left + r.width > 0 && top + r.height > 0 && left < docW && top < docH && !isCutAway(el);
   };
 
   // Text of the sibling nodes right before / after the element (e.g. "-", "/20", "(月 / 年)").
@@ -135,6 +171,41 @@ export function fillFields(runToken, items) {
   if (location.protocol !== "https:") return items.map((item) => result(item, false, "insecure"));
 
   const MIN_SIZE_PX = 4;
+  // Same checks as in collectFields: the form may have changed since.
+  const isCutAway = (el) => {
+    const containsFixed = (s) =>
+      [s.transform, s.translate, s.rotate, s.scale, s.perspective, s.filter, s.backdropFilter].some((v) => v && v !== "none")
+      || /transform|translate|rotate|scale|perspective|filter/.test(s.willChange);
+    let position = "static"; // of the box whose containing block we are looking for
+    let sizesKnown = true;
+    for (let node = el; node; node = node.assignedSlot || node.parentElement || node.parentNode?.host) {
+      const s = getComputedStyle(node);
+      if (s.display === "contents") continue; // has no box
+      if (node === el) {
+        position = s.position;
+        continue;
+      }
+      // Off-screen content-visibility:auto boxes measure 0 until scrolled near, and so may their parents.
+      if (s.contentVisibility === "auto" && !el.checkVisibility({ contentVisibilityAuto: true })) sizesKnown = false;
+
+      // Overflow only clips what the box contains; fixed and absolute boxes can escape it.
+      const isInline = s.display === "inline"; // overflow and transforms don't apply
+      const escapes = (position === "fixed" || (position === "absolute" && s.position === "static"))
+        && (isInline || !containsFixed(s));
+      if (!escapes) {
+        position = s.position;
+        // The overflow of <body> and <html> goes to the viewport, so their own size says nothing.
+        const isRoot = node === document.body || node === document.documentElement;
+        if (!isInline && !isRoot && sizesKnown) {
+          if (s.overflowX !== "visible" && node.clientWidth < MIN_SIZE_PX) return true;
+          if (s.overflowY !== "visible" && node.clientHeight < MIN_SIZE_PX) return true;
+        }
+      }
+      // Open modals and popovers are drawn above the page, outside their ancestors.
+      if (node.matches(":modal, :popover-open")) return false;
+    }
+    return false;
+  };
   const isVisible = (el) => {
     if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const r = el.getBoundingClientRect();
@@ -143,7 +214,7 @@ export function fillFields(runToken, items) {
     const docH = Math.max(document.documentElement.scrollHeight, innerHeight);
     const left = r.left + scrollX;
     const top = r.top + scrollY;
-    return left + r.width > 0 && top + r.height > 0 && left < docW && top < docH;
+    return left + r.width > 0 && top + r.height > 0 && left < docW && top < docH && !isCutAway(el);
   };
   const digitsOf = (s) => parseInt(String(s).replace(/\D/g, ""), 10);
   const pad2 = (n) => String(n).padStart(2, "0");
