@@ -262,9 +262,29 @@ describe("background", () => {
     const shop = ext.context.pages().find((p) => p.url() === SHOP);
     await shop.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<iframe id="stalled" src="https://stalled.example.org/ad"></iframe>'));
     api.replyWith(answerFor(SPLIT_PLAN));
-    const reply = await Promise.race([fill(SHOP), new Promise((r) => setTimeout(r, 5000, "still waiting"))]);
+    const reply = await Promise.race([fill(SHOP), new Promise((r) => setTimeout(r, 8000, "still waiting"))]);
     await shop.evaluate(() => document.querySelector("#stalled").remove());
     assert.equal(reply.ok, true, JSON.stringify(reply));
+  });
+
+  it("waits for a payment frame that is still loading", async () => {
+    const page = "https://pay.example.net/slow";
+    await ext.context.route(page, (route) => route.fulfill({ contentType: "text/html",
+      body: '<script src="/slow.js"></script><input name="late">' }));
+    let answered = false;
+    await ext.context.route("https://pay.example.net/slow.js", async (route) => {
+      await new Promise((r) => setTimeout(r, 1000));
+      answered = true;
+      await route.fulfill({ contentType: "text/javascript", body: "" });
+    });
+    const shop = ext.context.pages().find((p) => p.url() === SHOP);
+    const parsing = shop.waitForRequest("https://pay.example.net/slow.js");
+    await shop.evaluate((src) => document.body.insertAdjacentHTML("beforeend", `<iframe id="slow" src="${src}"></iframe>`), page);
+    await parsing;
+    assert.equal(answered, false);
+    await fill(SHOP);
+    await shop.evaluate(() => document.querySelector("#slow").remove());
+    assert.ok(sentPage(api.requests[0]).fields.some((f) => f.name === "late"));
   });
 
   it("asks Claude with the default model when nothing is chosen", async () => {

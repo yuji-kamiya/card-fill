@@ -3,6 +3,7 @@ import { planAssignments, listModels, buildFillItems, FillError } from "./planne
 import { PROVIDERS, SETTINGS_KEYS, activeSettings } from "./constants.js";
 
 const BADGE_MS = 2500;
+const FRAMES_LOAD_MS = 3000;
 // Defined only in the test build (build.mjs --test), which talks to a local mock API.
 const API_BASE_URLS = typeof __TEST_API_BASE_URLS__ === "undefined" ? {} : __TEST_API_BASE_URLS__;
 const t = (key, subs) => chrome.i18n.getMessage(key, subs) || key;
@@ -135,10 +136,15 @@ async function fillTab(tabId, typed, useRemembered) {
 
   // 1. Describe the fields in every frame we may enter: the page itself (activeTab), plus
   //    payment frames from other sites when that option is allowed in Settings.
+  //    A payment frame may still be loading, so give the frames a moment, but no more: one
+  //    stuck ad frame would otherwise block the fill for as long as it hangs.
+  await Promise.race([
+    chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => {} }).catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, FRAMES_LOAD_MS)),
+  ]);
   const runToken = crypto.randomUUID();
   const frameResults = await chrome.scripting.executeScript({
     target: { tabId, allFrames: true },
-    // By default Chrome waits until every frame has loaded, so one stuck ad frame would block the fill.
     injectImmediately: true,
     func: collectFields,
     args: [runToken],
