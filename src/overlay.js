@@ -203,9 +203,12 @@
   root.addEventListener("keydown", (e) => { if (e.key === "Escape") removeOverlay(); });
 
   const showMsg = (text) => { msg.textContent = text; };
+  // Looked up now: chrome.i18n throws once the extension is updated or reloaded.
+  const busyText = t("busy");
+  const failedText = t("errGeneric");
   const setBusy = (busy) => {
     submit.disabled = busy;
-    submit.replaceChildren(...(busy ? [el("span", { class: "cf-spin" }), el("span", { text: t("busy") })] : [submitText]));
+    submit.replaceChildren(...(busy ? [el("span", { class: "cf-spin" }), el("span", { text: busyText })] : [submitText]));
   };
 
   // Show the number in groups of four (autofill and typing both land here).
@@ -293,7 +296,7 @@
     }
     setBusy(false);
 
-    if (!res?.ok) return showMsg(res?.error || t("errGeneric"));
+    if (!res?.ok) return showMsg(res?.error || failedText);
     if (res.results.some((r) => r.reason === "insecure")) return showMsg(t("errNotSecure"));
     const missed = [...new Set(res.results.filter((r) => !r.ok).map((r) => t(ROLE_KEY[r.role])))];
     if (missed.length === 0) return removeOverlay();

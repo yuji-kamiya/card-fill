@@ -235,6 +235,29 @@ describe("overlay", () => {
   });
 });
 
+describe("overlay left open while the extension reloads", () => {
+  let ext;
+  before(async () => { ext = await launchExtension({ pages: { "https://shop.example.com": CHECKOUT_HTML } }); });
+  after(() => ext.close());
+
+  it("shows one line and lets the button be pressed again", async () => {
+    const shop = await ext.open(SHOP);
+    await ext.showOverlay(SHOP);
+    await shop.bringToFront();
+    await shop.fill("#ccfill-number", TEST_CARD.number);
+    await shop.selectOption("#ccfill-month", "3");
+    await shop.fill("#ccfill-year", "2026");
+    const reloaded = ext.control.waitForEvent("close"); // its own pages close with it
+    await ext.control.evaluate(() => chrome.runtime.reload()).catch(() => {});
+    await reloaded;
+
+    await shop.click("#ccfill-overlay .cf-submit");
+    await shop.waitForFunction(() => document.querySelector("#ccfill-overlay .cf-msg").textContent !== "");
+    assert.equal(await shop.textContent("#ccfill-overlay .cf-msg"), "Couldn't fill this page");
+    assert.ok(await shop.isEnabled("#ccfill-overlay .cf-submit"));
+  });
+});
+
 describe("background", () => {
   let ext;
   const fill = (url) => ext.sendFromTab(url, { type: "fill", card: TEST_CARD });
