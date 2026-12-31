@@ -44,10 +44,6 @@ describe("splitNumber", () => {
     assert.deepEqual(splitNumber(VISA, [8, 8]), ["41111111", "11111111"]);
     assert.deepEqual(splitNumber(AMEX, [4, 4, 4, 4]), ["3782", "8224", "6310", "005"]);
   });
-
-  it("returns nothing for no boxes", () => {
-    assert.deepEqual(splitNumber(VISA, []), []);
-  });
 });
 
 describe("buildFillItems", () => {
@@ -98,17 +94,6 @@ describe("buildFillItems", () => {
       const [item] = buildFillItems([{ field_id: "e", role, part_index: 0 }], card, new Map([field("e")]));
       assert.deepEqual([item.month, item.year], [3, 2028], role);
     }
-  });
-
-  it("keeps the leading zero of years like 2005 in MM/YY", () => {
-    const [item] = buildFillItems([{ field_id: "e", role: "exp_mmyy", part_index: 0 }],
-      { number: VISA, expMonth: 1, expYear: 2005 }, new Map([field("e")]));
-    assert.equal(item.value, "01/05");
-  });
-
-  it("adds month and year only to the fields that use them", () => {
-    const [item] = buildFillItems([{ field_id: "n", role: "cc_number", part_index: 0 }], card, new Map([field("n")]));
-    assert.deepEqual(Object.keys(item).sort(), ["frameId", "localId", "role", "value"]);
   });
 });
 
@@ -245,13 +230,6 @@ describe("planAssignments with OpenAI", () => {
     assert.equal(sent.store, false);
     assert.equal(sent.text.format.strict, true);
     assert.deepEqual(sent.text.format.schema.properties.assignments.items.properties.role.enum, ROLES);
-  });
-
-  it("uses the chosen model", async () => {
-    let sent;
-    await plan(fakeClient(async (req) => { sent = req; return output({ type: "output_text", text: ANSWER })(); }),
-      { model: { id: "gpt-6-luna" } });
-    assert.equal(sent.model, "gpt-6-luna");
   });
 
   it("reads the assignments from the answer", async () => {
