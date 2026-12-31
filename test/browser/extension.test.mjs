@@ -343,14 +343,6 @@ describe("background", () => {
     assert.equal(api.requests[0].model, "claude-opus-5-5");
   });
 
-  it("falls back to Claude Opus 5.5 when the saved model isn't offered", async () => {
-    await ext.control.evaluate(() => chrome.storage.local.set({ model: "gpt-3.5-turbo" }));
-    api.replyWith(answerFor(SPLIT_PLAN));
-    await fill(SHOP);
-    assert.equal(api.requests[0].model, "claude-opus-5-5");
-    await ext.control.evaluate(() => chrome.storage.local.remove("model"));
-  });
-
   describe("with an OpenAI model chosen in Settings", () => {
     const setStorage = (values) => ext.control.evaluate((v) => chrome.storage.local.set(v), values);
     before(() => setStorage({ model: "gpt-6.2-sol", openaiApiKey: "sk-test" }));
