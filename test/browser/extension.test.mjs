@@ -52,6 +52,8 @@ describe("overlay", () => {
     await shop.bringToFront();
   });
   after(() => ext.close());
+  // On first install Settings opens in a tab of its own, which can come up late and take the front.
+  beforeEach(() => shop.bringToFront());
 
   it("appears once, focused on the card number, even if opened twice", async () => {
     await ext.showOverlay(SHOP);
