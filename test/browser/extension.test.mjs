@@ -2,7 +2,7 @@
 import { describe, it, before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { launchExtension, CHECKOUT_HTML } from "./helpers.mjs";
-import { startMockApi, messageWith, responseWith, apiOf, sentPage, MODEL_LISTS, INVALID_KEY } from "./mock-api.mjs";
+import { startMockApi, messageWith, responseWith, apiOf, sentPage, MODEL_LISTS, INVALID_KEY, NO_ANSWER } from "./mock-api.mjs";
 
 const SHOP = "https://shop.example.com/checkout";
 const HTTP_SHOP = "http://plain.example.com/checkout";
@@ -191,6 +191,22 @@ describe("overlay", () => {
     assert.deepEqual(await invalid(), ["ccfill-number", "ccfill-month", "ccfill-year"]);
     assert.equal(await shop.textContent(overlay(".cf-msg")), "");
     assert.equal(api.requests.length, 1);
+  });
+
+  it("treats a fill the worker never answered as failed: one localized line, and the card is forgotten", async () => {
+    await shop.keyboard.press("Escape");
+    await ext.sendFromTab(SHOP, { type: "remember", card: TEST_CARD });
+    await ext.showOverlay(SHOP);
+    await shop.waitForFunction(() => document.querySelector("#ccfill-remember")?.checked);
+    await shop.uncheck("#ccfill-remember");
+    const asked = new Promise((resolve) => api.replyWith(() => { resolve(); return NO_ANSWER; }));
+    const settled = submitAndWait();
+    await asked;
+    await ext.stopWorker();
+    await settled;
+    assert.equal(await shop.textContent(overlay(".cf-msg")), "入力できませんでした");
+    assert.deepEqual(await ext.sendFromTab(SHOP, { type: "getRemembered" }), { ok: true, remembered: null });
+    assert.equal(await shop.getAttribute("#ccfill-number", "placeholder"), "");
   });
 
   it("replaces a look-alike that the page put up under its ids", async () => {

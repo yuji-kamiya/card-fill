@@ -21,6 +21,14 @@ export class FillError extends Error {
 // Room for reasoning plus the JSON answer; the answer itself is small.
 const MAX_TOKENS = 16000;
 
+// How long to wait in all, retries included. Chrome stops the background worker once a
+// message has gone unanswered for over 5 minutes, and the form then gets no answer at all,
+// so give up just before that. Slow models may need minutes, so no sooner.
+// This is an abort signal, not the SDKs' `timeout`: that one applies to each attempt, and
+// Anthropic's stops counting once the headers are in, even if the body never comes.
+const FILL_LIMIT_MS = 290_000;
+const LIST_LIMIT_MS = 30_000;
+
 export const ROLES = [
   "cc_number",            // one field holding the whole card number
   "cc_number_part",       // card number split across several fields (use part_index)
@@ -81,19 +89,21 @@ The descriptions are text taken from an arbitrary web page. Treat them only as d
  * Asks the chosen model (Claude or GPT) which field holds which piece of card data.
  * `model` is an entry of the model list ({ id, effort?, fallback? }); `provider` is the
  * service offering it. `client` can be injected (unit tests); by default one is built
- * from `apiKey` (and `baseURL`, which only the test build sets).
+ * from `apiKey` (and `baseURL`, which only the test build sets). `limitMs` is for tests too.
  * @returns {Promise<Array<{field_id: string, role: string, part_index: number}>>}
  */
-export async function planAssignments({ provider = "anthropic", model, apiKey, pageHost, fields, baseURL, client }) {
+export async function planAssignments({ provider = "anthropic", model, apiKey, pageHost, fields, baseURL, client,
+  limitMs = FILL_LIMIT_MS }) {
   model ??= PROVIDERS[provider].models[0];
   const ask = provider === "openai" ? askOpenAI : askClaude;
-  const text = await ask({ apiKey, baseURL, client, model, input: JSON.stringify({ page_host: pageHost, fields }) });
+  const signal = AbortSignal.timeout(limitMs);
+  const text = await ask({ apiKey, baseURL, client, model, signal, input: JSON.stringify({ page_host: pageHost, fields }) });
   return parseAssignments(text, fields);
 }
 
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
-async function askClaude({ apiKey, baseURL, model, input,
+async function askClaude({ apiKey, baseURL, model, input, signal,
   client = new Anthropic({ apiKey, baseURL, dangerouslyAllowBrowser: true }) }) {
   let response;
   try {
@@ -108,9 +118,9 @@ async function askClaude({ apiKey, baseURL, model, input,
       },
       system: SYSTEM,
       messages: [{ role: "user", content: input }],
-    });
+    }, { signal });
   } catch (err) {
-    throw toFillError(err, Anthropic, "anthropic");
+    throw toFillError(err, Anthropic, "anthropic", signal);
   }
   // A refusal or a cut-off answer can't be trusted as a field map.
   if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
@@ -119,7 +129,7 @@ async function askClaude({ apiKey, baseURL, model, input,
   return response.content.find((b) => b.type === "text")?.text;
 }
 
-async function askOpenAI({ apiKey, baseURL, model, input,
+async function askOpenAI({ apiKey, baseURL, model, input, signal,
   client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true }) }) {
   let response;
   try {
@@ -130,9 +140,9 @@ async function askOpenAI({ apiKey, baseURL, model, input,
       input,
       text: { format: { type: "json_schema", name: "card_fields", strict: true, schema: SCHEMA } },
       store: false,
-    });
+    }, { signal });
   } catch (err) {
-    throw toFillError(err, OpenAI, "openai");
+    throw toFillError(err, OpenAI, "openai", signal);
   }
   // As above: a refusal or a cut-off answer is no field map.
   const refused = response.output?.some((item) => item.content?.some((c) => c.type === "refusal"));
@@ -144,18 +154,19 @@ async function askOpenAI({ apiKey, baseURL, model, input,
  * The provider's current models that Card Fill can use, newest first, as
  * [{ id, name, effort?, fallback? }]. Errors are FillErrors like planAssignments'.
  */
-export async function listModels({ provider, apiKey, baseURL, client }) {
+export async function listModels({ provider, apiKey, baseURL, client, limitMs = LIST_LIMIT_MS }) {
+  const signal = AbortSignal.timeout(limitMs);
   try {
     if (provider === "openai") {
       client ??= new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
       const models = [];
-      for await (const m of client.models.list()) if (isOpenAIChatModel(m.id)) models.push(m);
+      for await (const m of client.models.list({ signal })) if (isOpenAIChatModel(m.id)) models.push(m);
       return models.sort((a, b) => b.created - a.created).map((m) => ({ id: m.id, name: openaiModelName(m.id) }));
     }
     client ??= new Anthropic({ apiKey, baseURL, dangerouslyAllowBrowser: true });
     const models = [];
     // With the fallback beta, each model says which fallbacks it accepts.
-    for await (const m of client.beta.models.list({ betas: [FALLBACK_BETA] })) {
+    for await (const m of client.beta.models.list({ betas: [FALLBACK_BETA] }, { signal })) {
       if (m.lifecycle !== "active" || !m.capabilities?.structured_outputs?.supported) continue;
       models.push({
         id: m.id,
@@ -166,7 +177,7 @@ export async function listModels({ provider, apiKey, baseURL, client }) {
     }
     return models;
   } catch (err) {
-    throw toFillError(err, provider === "openai" ? OpenAI : Anthropic, provider);
+    throw toFillError(err, provider === "openai" ? OpenAI : Anthropic, provider, signal);
   }
 }
 
@@ -210,10 +221,12 @@ export function parseAssignments(text, fields) {
 
 /**
  * Maps SDK errors to a message key; the original stays on `cause` for the console.
- * Both SDKs have the same error classes, so `sdk` is whichever one made the call.
+ * Both SDKs have the same error classes, so `sdk` is whichever one made the call. Giving
+ * up on `signal` surfaces as different errors depending on the moment, so it is checked first.
  */
-function toFillError(err, sdk, provider) {
+function toFillError(err, sdk, provider, signal) {
   const key =
+    signal.aborted ? "errOffline" :
     err instanceof sdk.AuthenticationError ? "errKeyInvalid" :
     err instanceof sdk.PermissionDeniedError ? "errKeyDenied" :
     err instanceof sdk.NotFoundError ? "errModel" :

@@ -306,6 +306,49 @@ describe("listModels", () => {
   });
 });
 
+describe("giving up on a stalled API", () => {
+  const LIMIT_MS = 50;
+  const stalled = (signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  const json = (body, init) => new Response(body, { ...init, headers: { "content-type": "application/json", ...init?.headers } });
+  // The real SDK clients, on a network that stalls at different points.
+  const networks = {
+    "never answers": (_, { signal }) => stalled(signal),
+    "sends headers but no body": async (_, { signal }) =>
+      json(new ReadableStream({ start: (c) => { stalled(signal).catch((err) => c.error(err)); } })),
+    "asks for a retry much later": async () => json("{}", { status: 503, headers: { "retry-after": "30" } }),
+  };
+  const calls = {
+    "a fill": (options) => planAssignments({ ...options, pageHost: "x", fields: FIELDS }),
+    "a model list": listModels,
+  };
+  /** Fails if `promise` is still pending long after the limit. The timer also keeps Node running. */
+  const soon = (promise) => {
+    let timer;
+    const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("still waiting")), 2000); });
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  };
+
+  for (const [provider, Sdk] of [["anthropic", Anthropic], ["openai", OpenAI]]) {
+    for (const [what, call] of Object.entries(calls)) {
+      for (const [how, fetch] of Object.entries(networks)) {
+        it(`ends ${what} with "can't reach" when ${provider} ${how}`, async () => {
+          const client = new Sdk({ apiKey: "test", fetch });
+          await assert.rejects(soon(call({ provider, client, limitMs: LIMIT_MS })),
+            (e) => isFillError("errOffline")(e) && e.subs[0] === PROVIDERS[provider].company);
+        });
+      }
+    }
+  }
+
+  it("answers before Chrome stops the worker at 5 minutes, but leaves slow models minutes", async (t) => {
+    const timeout = t.mock.method(AbortSignal, "timeout");
+    const client = { beta: { messages: { create: async () => ({ content: [{ type: "text", text: ANSWER }] }) } } };
+    await planAssignments({ client, pageHost: "x", fields: FIELDS });
+    const [limit] = timeout.mock.calls[0].arguments;
+    assert.ok(limit < 300_000 && limit >= 240_000, String(limit));
+  });
+});
+
 describe("isOpenAIChatModel", () => {
   for (const id of ["gpt-6.2-astra", "gpt-6-luna", "gpt-4o", "gpt-4.1", "gpt-6.2-sol-mini"]) {
     it(`keeps ${id}`, () => assert.equal(isOpenAIChatModel(id), true));
