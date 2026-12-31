@@ -1,5 +1,5 @@
 // The built extension (dist-test/) end to end, with the Anthropic and OpenAI APIs replaced by a local mock.
-import { describe, it, before, after, beforeEach } from "node:test";
+import { describe, it, before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { launchExtension, CHECKOUT_HTML } from "./helpers.mjs";
 import { startMockApi, messageWith, responseWith, apiOf, sentPage, MODEL_LISTS, INVALID_KEY } from "./mock-api.mjs";
@@ -28,9 +28,13 @@ after(() => api.close());
 beforeEach(() => {
   api.requests.length = 0;
   api.listings.length = 0;
+  api.errors.length = 0;
   api.replyWith(() => INVALID_KEY);
   api.listWith(() => INVALID_KEY);
 });
+
+// A mock that throws answers 400, which a test could take for an API error it expects.
+afterEach(() => assert.deepEqual(api.errors, []));
 
 describe("overlay", () => {
   let ext, shop;

@@ -54,6 +54,7 @@ export const MODEL_LISTS = {
 export async function startMockApi(port = MOCK_API_PORT) {
   const requests = [];
   const listings = [];
+  const errors = []; // thrown by reply or list; the tests check it stays empty
   let reply = () => INVALID_KEY;
   let list = () => INVALID_KEY;
   const server = createServer((req, res) => {
@@ -66,13 +67,13 @@ export async function startMockApi(port = MOCK_API_PORT) {
       const api = req.headers["anthropic-version"] ? "anthropic" : "openai";
       const key = (req.headers.authorization ?? "").replace(/^Bearer /, "") || req.headers["x-api-key"];
       listings.push({ api, key });
-      answerWith(res, () => list(api));
+      answerWith(res, errors, () => list(api));
       return;
     }
     let raw = "";
     req.on("data", (chunk) => { raw += chunk; });
     req.on("end", () => {
-      answerWith(res, () => {
+      answerWith(res, errors, () => {
         const request = JSON.parse(raw || "{}");
         requests.push(request);
         return reply(request);
@@ -83,6 +84,7 @@ export async function startMockApi(port = MOCK_API_PORT) {
   return {
     requests,
     listings,
+    errors,
     replyWith: (fn) => { reply = fn; },
     listWith: (fn) => { list = fn; },
     close: () => new Promise((resolve) => {
@@ -93,11 +95,12 @@ export async function startMockApi(port = MOCK_API_PORT) {
 }
 
 /** Sends what `answer` returns. If it throws, prints the error and answers 400: the SDKs retry a 500. */
-function answerWith(res, answer) {
+function answerWith(res, errors, answer) {
   try {
     send(res, answer());
   } catch (error) {
     console.error("Mock API:", error);
+    errors.push(String(error));
     send(res, { status: 400, body: { error: { type: "mock_error", message: String(error) } } });
   }
 }
