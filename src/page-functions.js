@@ -67,6 +67,13 @@ export function collectFields(runToken) {
     return head && head !== cell ? clean(head.innerText, TEXT_LIMIT.short) : "";
   };
 
+  // innerText is slow on big pages, and many fields can share a parent: read each parent once.
+  const containerTexts = new Map();
+  const containerText = (parent) => {
+    if (!containerTexts.has(parent)) containerTexts.set(parent, clean(parent?.innerText, TEXT_LIMIT.container));
+    return containerTexts.get(parent);
+  };
+
   const controls = [...document.querySelectorAll("input, select")].filter((el) => {
     if (el.closest("#ccfill-overlay")) return false; // Card Fill's own form, not the shop's
     if (el instanceof HTMLInputElement && SKIP_TYPES.has(el.type)) return false;
@@ -97,7 +104,7 @@ export function collectFields(runToken) {
       rowLabel: rowLabel(el),
       textBefore: siblingText(el, "before"),
       textAfter: siblingText(el, "after"),
-      containerText: clean(el.parentElement?.innerText, TEXT_LIMIT.container),
+      containerText: containerText(el.parentElement),
     };
     if (el instanceof HTMLSelectElement) {
       field.optionCount = el.options.length;
