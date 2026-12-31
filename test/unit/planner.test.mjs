@@ -35,6 +35,16 @@ describe("splitNumber", () => {
     assert.deepEqual(splitNumber(VISA, [3, 3, 3, 3]), ["4111", "1111", "1111", "1111"]);
   });
 
+  it("ignores maxLength that would leave the last box empty", () => {
+    assert.deepEqual(splitNumber(VISA, [16, 16, 16, 16]), ["4111", "1111", "1111", "1111"]);
+    assert.deepEqual(splitNumber(AMEX, [15, 15, 15]), ["3782", "822463", "10005"]);
+  });
+
+  it("still follows maxLength for two boxes of eight and for Amex in four of four", () => {
+    assert.deepEqual(splitNumber(VISA, [8, 8]), ["41111111", "11111111"]);
+    assert.deepEqual(splitNumber(AMEX, [4, 4, 4, 4]), ["3782", "8224", "6310", "005"]);
+  });
+
   it("returns nothing for no boxes", () => {
     assert.deepEqual(splitNumber(VISA, []), []);
   });
@@ -81,6 +91,13 @@ describe("buildFillItems", () => {
     const [item] = buildFillItems([{ field_id: "m", role: "exp_month", part_index: 0 }], card, new Map([field("m")]));
     assert.equal(item.month, 3);
     assert.equal(item.year, 2028);
+  });
+
+  it("passes month and year through for combined expiry fields too", () => {
+    for (const role of ["exp_mmyy", "exp_mmyyyy"]) {
+      const [item] = buildFillItems([{ field_id: "e", role, part_index: 0 }], card, new Map([field("e")]));
+      assert.deepEqual([item.month, item.year], [3, 2028], role);
+    }
   });
 
   it("keeps the leading zero of years like 2005 in MM/YY", () => {
