@@ -63,23 +63,20 @@ export function collectFields(runToken) {
         // counts. overflow:hidden doesn't: only scripts can scroll it.
         if (!isInline && !isRoot) {
           const box = node.getBoundingClientRect();
-          const isFlex = s.display.endsWith("flex");
+          const scale = box.width / node.offsetWidth || 1; // under zoom, rects and scroll sizes differ
           if (/auto|scroll/.test(s.overflowX)) {
             const view = box.left + node.clientLeft;
-            // Right-to-left and reversed boxes start at the far end and scroll backwards.
-            const isBackwards = (s.direction === "rtl") !== (isFlex && s.flexDirection === "row-reverse");
-            const start = view - node.scrollLeft - (isBackwards ? node.scrollWidth - node.clientWidth : 0);
-            if (right <= start || (sizesKnown && left >= start + node.scrollWidth)) return true;
+            const start = view - Math.max(node.scrollLeft, 0) * scale;
+            if (right <= start || (sizesKnown && left >= start + node.scrollWidth * scale)) return true;
             left = view;
-            right = view + node.clientWidth;
+            right = view + node.clientWidth * scale;
           }
           if (/auto|scroll/.test(s.overflowY)) {
             const view = box.top + node.clientTop;
-            const isBackwards = isFlex && s.flexDirection === "column-reverse";
-            const start = view - node.scrollTop - (isBackwards ? node.scrollHeight - node.clientHeight : 0);
-            if (bottom <= start || (sizesKnown && top >= start + node.scrollHeight)) return true;
+            const start = view - Math.max(node.scrollTop, 0) * scale;
+            if (bottom <= start || (sizesKnown && top >= start + node.scrollHeight * scale)) return true;
             top = view;
-            bottom = view + node.clientHeight;
+            bottom = view + node.clientHeight * scale;
           }
         }
       }
@@ -231,23 +228,20 @@ export function fillFields(runToken, items) {
         // counts. overflow:hidden doesn't: only scripts can scroll it.
         if (!isInline && !isRoot) {
           const box = node.getBoundingClientRect();
-          const isFlex = s.display.endsWith("flex");
+          const scale = box.width / node.offsetWidth || 1; // under zoom, rects and scroll sizes differ
           if (/auto|scroll/.test(s.overflowX)) {
             const view = box.left + node.clientLeft;
-            // Right-to-left and reversed boxes start at the far end and scroll backwards.
-            const isBackwards = (s.direction === "rtl") !== (isFlex && s.flexDirection === "row-reverse");
-            const start = view - node.scrollLeft - (isBackwards ? node.scrollWidth - node.clientWidth : 0);
-            if (right <= start || (sizesKnown && left >= start + node.scrollWidth)) return true;
+            const start = view - Math.max(node.scrollLeft, 0) * scale;
+            if (right <= start || (sizesKnown && left >= start + node.scrollWidth * scale)) return true;
             left = view;
-            right = view + node.clientWidth;
+            right = view + node.clientWidth * scale;
           }
           if (/auto|scroll/.test(s.overflowY)) {
             const view = box.top + node.clientTop;
-            const isBackwards = isFlex && s.flexDirection === "column-reverse";
-            const start = view - node.scrollTop - (isBackwards ? node.scrollHeight - node.clientHeight : 0);
-            if (bottom <= start || (sizesKnown && top >= start + node.scrollHeight)) return true;
+            const start = view - Math.max(node.scrollTop, 0) * scale;
+            if (bottom <= start || (sizesKnown && top >= start + node.scrollHeight * scale)) return true;
             top = view;
-            bottom = view + node.clientHeight;
+            bottom = view + node.clientHeight * scale;
           }
         }
       }

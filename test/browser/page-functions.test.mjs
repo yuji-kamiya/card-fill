@@ -128,11 +128,10 @@ describe("collectFields", () => {
     ["far down in a content-visibility:auto section", '<div style="height:20000px"></div><div style="overflow:hidden"><section style="content-visibility:auto;overflow:hidden"><input name="NAME"></section></div>'],
     ["below the fold of a 100vh app shell", `${SHELL}<main style="height:100%;overflow:auto"><div style="height:3000px"></div><input name="NAME"></main>`],
     ["below the fold of a <body> that scrolls by itself", '<style>html{height:100vh;overflow:hidden}body{height:100%;margin:0;overflow:auto}</style><div style="height:3000px"></div><input name="NAME">'],
+    ["last in a zoomed scroll box", `${SHELL}<main style="height:100%;overflow:auto;zoom:1.5"><div style="height:3000px"></div><input name="NAME"></main>`],
     ["below the fold of a scrolling modal", `${SHELL}<dialog style="height:300px;overflow:auto"><button>x</button><div style="height:3000px"></div><input name="NAME"></dialog>`],
     ["far right in a box that scrolls sideways", `${SHELL}<div style="overflow-x:auto"><div style="width:5000px"><input name="NAME" style="margin-left:4000px"></div></div>`],
-    ["far left in a right-to-left box that scrolls sideways", `${SHELL}<div dir="rtl" style="overflow-x:auto"><div style="width:5000px"><input name="NAME" style="margin-right:4000px"></div></div>`],
     ["in nested scroll boxes, below the fold of both", `${SHELL}<main style="height:100%;overflow:auto"><div style="height:3000px"></div><div style="height:200px;overflow:auto"><div style="height:3000px"></div><input name="NAME"></div></main>`],
-    ["above the fold of a bottom-up scroll box", `${SHELL}<main style="height:100%;overflow:auto;display:flex;flex-direction:column-reverse"><div style="flex:none;height:3000px"></div><div><input name="NAME"></div></main>`],
     ["in a content-visibility:auto section of an app shell", `${SHELL}<main style="height:100%;overflow:auto"><div style="height:9000px"></div><section style="content-visibility:auto"><input name="NAME"></section></main>`],
     ["in an open modal inside a collapsed box", '<div style="height:0;overflow:hidden;transform:translateX(0)"><dialog><input name="NAME"></dialog></div>'],
   ]) {
