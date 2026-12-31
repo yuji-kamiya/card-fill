@@ -325,6 +325,17 @@ describe("background", () => {
     assert.ok(sentPage(api.requests[0]).fields.some((f) => f.name === "late"));
   });
 
+  it("never sends card details the page itself displays, such as a live preview", async () => {
+    const shop = ext.context.pages().find((p) => p.url() === SHOP);
+    await shop.evaluate(() => document.body.insertAdjacentHTML("beforeend",
+      '<div id="preview"><input name="live"><span>4111 1111 1111 1111 TARO YAMADA 03/26 CVC 123</span></div>'));
+    await ext.sendFromTab(SHOP, { type: "fill", card: { ...TEST_CARD, name: "Taro Yamada" } });
+    await shop.evaluate(() => document.querySelector("#preview").remove());
+    const live = sentPage(api.requests[0]).fields.find((f) => f.name === "live");
+    assert.match(live.containerText, /CVC/, "the text around the field is still described");
+    for (const secret of ["1111", "YAMADA", "03/26", "123"]) assert.ok(!JSON.stringify(live).includes(secret), JSON.stringify(live));
+  });
+
   it("asks Claude with the default model when nothing is chosen", async () => {
     api.replyWith(answerFor(SPLIT_PLAN));
     assert.equal((await fill(SHOP)).ok, true);

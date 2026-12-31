@@ -240,6 +240,41 @@ function toFillError(err, sdk, provider, signal) {
   return new FillError(key, subs, { cause: err });
 }
 
+const TEXT_KEYS = ["labels", "ariaLabel", "placeholder", "rowLabel", "textBefore", "textAfter", "containerText"];
+
+/**
+ * Blanks out the card's own details in the descriptions. A page may display what was
+ * typed or filled (a live card preview), and the text around a field is sent to the AI.
+ */
+export function hideCard(fields, card) {
+  const number = card.number.replace(/\D/g, "");
+  // Text is cut to length, so part of the number counts too.
+  const isFromNumber = (digits) => {
+    if (digits.length <= 6) return number.includes(digits);
+    for (let i = 0; i + 6 <= digits.length; i++) if (number.includes(digits.slice(i, i + 6))) return true;
+    return false;
+  };
+  const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const name = (card.name || "").trim().split(/\s+/).filter(Boolean).map(escaped).join("\\s+");
+  const month = Number(card.expMonth);
+  const year = Number(card.expYear);
+  const others = [
+    name && `(?<!\\p{L})${name}(?!\\p{L})`,
+    card.cvc && `(?<!\\d)${escaped(card.cvc)}(?!\\d)`,
+    month && year && `(?<!\\d)0?${month}\\s*[/-]\\s*(?:${year}|${String(year % 100).padStart(2, "0")})(?!\\d)`,
+  ].filter(Boolean).map((source) => new RegExp(source, "giu"));
+  const hide = (text) => others.reduce((s, re) => s.replace(re, "•"),
+    text.replace(/\d(?:[\s-]*\d){3,}/g, (run) => (isFromNumber(run.replace(/\D/g, "")) ? "•" : run)));
+
+  return fields.map((field) => {
+    const shown = { ...field };
+    for (const key of TEXT_KEYS) {
+      if (key in shown) shown[key] = Array.isArray(shown[key]) ? shown[key].map(hide) : hide(shown[key]);
+    }
+    return shown;
+  });
+}
+
 /** Splits card digits across N fields, honouring each field's maxLength where possible. */
 export function splitNumber(digits, maxLengths) {
   const n = maxLengths.length;

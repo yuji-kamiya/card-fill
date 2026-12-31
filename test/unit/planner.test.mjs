@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import {
-  splitNumber, buildFillItems, parseAssignments, planAssignments, listModels, isOpenAIChatModel, FillError, ROLES,
+  splitNumber, buildFillItems, hideCard, parseAssignments, planAssignments, listModels, isOpenAIChatModel, FillError, ROLES,
 } from "../../src/planner.js";
 import { PROVIDERS, activeSettings } from "../../src/constants.js";
 
@@ -109,6 +109,30 @@ describe("buildFillItems", () => {
   it("adds month and year only to the fields that use them", () => {
     const [item] = buildFillItems([{ field_id: "n", role: "cc_number", part_index: 0 }], card, new Map([field("n")]));
     assert.deepEqual(Object.keys(item).sort(), ["frameId", "localId", "role", "value"]);
+  });
+});
+
+describe("hideCard", () => {
+  const card = { number: "4242 4242 4242 4242", expMonth: 3, expYear: 2028, cvc: "987", name: "Taro (T.) Yamada" };
+  const hidden = (text) => hideCard([{ field_id: "0:1", textAfter: text }], card)[0].textAfter;
+
+  for (const [text, want] of [
+    ["4242 4242 4242 4242", "•"],
+    ["Card 4242-4242-42", "Card •"], // cut to length
+    ["ending in 4242", "ending in •"],
+    ["TARO (T.)  YAMADA", "•"],
+    ["03 / 28, 3/2028", "•, •"],
+    ["CVC 987", "CVC •"],
+  ]) it(`hides "${text}"`, () => assert.equal(hidden(text), want));
+
+  for (const text of ["1234 5678 9012 3456", "MM/YY", "/20", "090-1234-5678", "カード番号", "2026", "03/2029", "(半角数字3桁)"]) {
+    it(`keeps "${text}"`, () => assert.equal(hidden(text), text));
+  }
+
+  it("leaves names, ids and options as they are, and works without a name or CVC", () => {
+    const field = { field_id: "0:987", name: "f987", options: ["987|987"], labels: ["Card number"] };
+    assert.deepEqual(hideCard([field], card), [field]);
+    assert.deepEqual(hideCard([field], { number: card.number }), [field]);
   });
 });
 

@@ -1,5 +1,5 @@
 import { collectFields, fillFields } from "./page-functions.js";
-import { planAssignments, listModels, buildFillItems, FillError } from "./planner.js";
+import { planAssignments, listModels, buildFillItems, hideCard, FillError } from "./planner.js";
 import { PROVIDERS, SETTINGS_KEYS, activeSettings } from "./constants.js";
 
 const BADGE_MS = 2500;
@@ -169,7 +169,7 @@ async function fillTab(tabId, typed, { useRemembered, forget }) {
     baseURL: API_BASE_URLS[provider],
     model,
     pageHost: new URL(tab.url).host,
-    fields: fields.map(({ frameId, localId, ...described }) => described),
+    fields: hideCard(fields.map(({ frameId, localId, ...described }) => described), card),
   });
   if (assignments.length === 0) throw new FillError("errNoCardFields");
 
