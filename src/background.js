@@ -138,6 +138,8 @@ async function fillTab(tabId, typed, useRemembered) {
   const runToken = crypto.randomUUID();
   const frameResults = await chrome.scripting.executeScript({
     target: { tabId, allFrames: true },
+    // By default Chrome waits until every frame has loaded, so one stuck ad frame would block the fill.
+    injectImmediately: true,
     func: collectFields,
     args: [runToken],
   });
@@ -168,6 +170,7 @@ async function fillTab(tabId, typed, useRemembered) {
   for (const [frameId, items] of itemsByFrame) {
     const [filled] = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [frameId] },
+      injectImmediately: true,
       func: fillFields,
       args: [runToken, items.map(({ frameId: _, ...item }) => item)],
     });

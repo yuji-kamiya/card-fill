@@ -257,6 +257,16 @@ describe("background", () => {
     assert.deepEqual([...new Set(fields.map((f) => f.frame))].sort(), ["pay.example.net", "shop.example.com"]);
   });
 
+  it("doesn't wait for a frame that never finishes loading", async () => {
+    await ext.context.route("https://stalled.example.org/**", () => {}); // never answered
+    const shop = ext.context.pages().find((p) => p.url() === SHOP);
+    await shop.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<iframe id="stalled" src="https://stalled.example.org/ad"></iframe>'));
+    api.replyWith(answerFor(SPLIT_PLAN));
+    const reply = await Promise.race([fill(SHOP), new Promise((r) => setTimeout(r, 5000, "still waiting"))]);
+    await shop.evaluate(() => document.querySelector("#stalled").remove());
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+  });
+
   it("asks Claude with the default model when nothing is chosen", async () => {
     api.replyWith(answerFor(SPLIT_PLAN));
     assert.equal((await fill(SHOP)).ok, true);
