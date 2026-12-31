@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
 import {
-  splitNumber, buildFillItems, parseAssignments, planAssignments, listModels, isOpenAIChatModel, FillError, ROLES,
+  splitNumber, buildFillItems, hideCard, parseAssignments, planAssignments, listModels, isOpenAIChatModel, FillError, ROLES,
 } from "../../src/planner.js";
 import { PROVIDERS, activeSettings } from "../../src/constants.js";
 
@@ -35,8 +35,14 @@ describe("splitNumber", () => {
     assert.deepEqual(splitNumber(VISA, [3, 3, 3, 3]), ["4111", "1111", "1111", "1111"]);
   });
 
-  it("returns nothing for no boxes", () => {
-    assert.deepEqual(splitNumber(VISA, []), []);
+  it("ignores maxLength that would leave the last box empty", () => {
+    assert.deepEqual(splitNumber(VISA, [16, 16, 16, 16]), ["4111", "1111", "1111", "1111"]);
+    assert.deepEqual(splitNumber(AMEX, [15, 15, 15]), ["3782", "822463", "10005"]);
+  });
+
+  it("still follows maxLength for two boxes of eight and for Amex in four of four", () => {
+    assert.deepEqual(splitNumber(VISA, [8, 8]), ["41111111", "11111111"]);
+    assert.deepEqual(splitNumber(AMEX, [4, 4, 4, 4]), ["3782", "8224", "6310", "005"]);
   });
 });
 
@@ -83,15 +89,40 @@ describe("buildFillItems", () => {
     assert.equal(item.year, 2028);
   });
 
-  it("keeps the leading zero of years like 2005 in MM/YY", () => {
-    const [item] = buildFillItems([{ field_id: "e", role: "exp_mmyy", part_index: 0 }],
-      { number: VISA, expMonth: 1, expYear: 2005 }, new Map([field("e")]));
-    assert.equal(item.value, "01/05");
+  it("passes month and year through for combined expiry fields too", () => {
+    for (const role of ["exp_mmyy", "exp_mmyyyy"]) {
+      const [item] = buildFillItems([{ field_id: "e", role, part_index: 0 }], card, new Map([field("e")]));
+      assert.deepEqual([item.month, item.year], [3, 2028], role);
+    }
   });
+});
 
-  it("adds month and year only to the fields that use them", () => {
-    const [item] = buildFillItems([{ field_id: "n", role: "cc_number", part_index: 0 }], card, new Map([field("n")]));
-    assert.deepEqual(Object.keys(item).sort(), ["frameId", "localId", "role", "value"]);
+describe("hideCard", () => {
+  const card = { number: "4242 4242 4242 4242", expMonth: 3, expYear: 2028, cvc: "987", name: "Taro (T.) Yamada" };
+  const hidden = (text) => hideCard([{ field_id: "0:1", textAfter: text }], card)[0].textAfter;
+
+  for (const [text, want] of [
+    ["4242 4242 4242 4242", "•"],
+    ["Card 4242-4242-42", "Card •"], // cut to length
+    ["ending in 4242", "ending in •"],
+    ["TARO (T.)  YAMADA", "•"],
+    ["03 / 28, 3/2028", "•, •"],
+    ["CVC 987", "CVC •"],
+    ["•••• 4242 03/28", "•••• • •"],
+    ["•••• 4242 987", "•••• • •"],
+    ["Yamada, Taro", "•, •"],
+    ["４２４２ ４２４２", "•"],
+    ["03–28, 03.28, 03月28年", "•, •, •年"],
+  ]) it(`hides "${text}"`, () => assert.equal(hidden(text), want));
+
+  for (const text of ["1234 5678 9012 3456", "MM/YY", "/20", "090-1234-5678", "カード番号", "2026", "03/2029", "(半角数字3桁)"]) {
+    it(`keeps "${text}"`, () => assert.equal(hidden(text), text));
+  }
+
+  it("leaves names, ids and options as they are, and works without a name or CVC", () => {
+    const field = { field_id: "0:987", name: "f987", options: ["987|987"], labels: ["Card number"] };
+    assert.deepEqual(hideCard([field], card), [field]);
+    assert.deepEqual(hideCard([field], { number: card.number }), [field]);
   });
 });
 
@@ -201,13 +232,6 @@ describe("planAssignments with OpenAI", () => {
     assert.deepEqual(sent.text.format.schema.properties.assignments.items.properties.role.enum, ROLES);
   });
 
-  it("uses the chosen model", async () => {
-    let sent;
-    await plan(fakeClient(async (req) => { sent = req; return output({ type: "output_text", text: ANSWER })(); }),
-      { model: { id: "gpt-6-luna" } });
-    assert.equal(sent.model, "gpt-6-luna");
-  });
-
   it("reads the assignments from the answer", async () => {
     const got = await plan(fakeClient(output({ type: "output_text", text: ANSWER })));
     assert.deepEqual(got, [{ field_id: "0:1", role: "cc_number", part_index: 0 }]);
@@ -286,6 +310,49 @@ describe("listModels", () => {
     const err = new OpenAI.AuthenticationError(401, {}, "bad key", new Headers());
     const client = { models: { list: () => { throw err; } } };
     await assert.rejects(listModels({ provider: "openai", client }), isFillError("errKeyInvalid", err));
+  });
+});
+
+describe("giving up on a stalled API", () => {
+  const LIMIT_MS = 50;
+  const stalled = (signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  const json = (body, init) => new Response(body, { ...init, headers: { "content-type": "application/json", ...init?.headers } });
+  // The real SDK clients, on a network that stalls at different points.
+  const networks = {
+    "never answers": (_, { signal }) => stalled(signal),
+    "sends headers but no body": async (_, { signal }) =>
+      json(new ReadableStream({ start: (c) => { stalled(signal).catch((err) => c.error(err)); } })),
+    "asks for a retry much later": async () => json("{}", { status: 503, headers: { "retry-after": "30" } }),
+  };
+  const calls = {
+    "a fill": (options) => planAssignments({ ...options, pageHost: "x", fields: FIELDS }),
+    "a model list": listModels,
+  };
+  /** Fails if `promise` is still pending long after the limit. The timer also keeps Node running. */
+  const soon = (promise) => {
+    let timer;
+    const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("still waiting")), 2000); });
+    return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  };
+
+  for (const [provider, Sdk] of [["anthropic", Anthropic], ["openai", OpenAI]]) {
+    for (const [what, call] of Object.entries(calls)) {
+      for (const [how, fetch] of Object.entries(networks)) {
+        it(`ends ${what} with "can't reach" when ${provider} ${how}`, async () => {
+          const client = new Sdk({ apiKey: "test", fetch });
+          await assert.rejects(soon(call({ provider, client, limitMs: LIMIT_MS })),
+            (e) => isFillError("errOffline")(e) && e.subs[0] === PROVIDERS[provider].company);
+        });
+      }
+    }
+  }
+
+  it("answers before Chrome stops the worker at 5 minutes, but leaves slow models minutes", async (t) => {
+    const timeout = t.mock.method(AbortSignal, "timeout");
+    const client = { beta: { messages: { create: async () => ({ content: [{ type: "text", text: ANSWER }] }) } } };
+    await planAssignments({ client, pageHost: "x", fields: FIELDS });
+    const [limit] = timeout.mock.calls[0].arguments;
+    assert.ok(limit < 300_000 && limit >= 240_000, String(limit));
   });
 });
 

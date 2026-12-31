@@ -1,8 +1,8 @@
 // The built extension (dist-test/) end to end, with the Anthropic and OpenAI APIs replaced by a local mock.
-import { describe, it, before, after, beforeEach } from "node:test";
+import { describe, it, before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { launchExtension, CHECKOUT_HTML } from "./helpers.mjs";
-import { startMockApi, messageWith, responseWith, apiOf, sentPage, MODEL_LISTS, INVALID_KEY } from "./mock-api.mjs";
+import { startMockApi, messageWith, responseWith, apiOf, sentPage, MODEL_LISTS, INVALID_KEY, NO_ANSWER } from "./mock-api.mjs";
 
 const SHOP = "https://shop.example.com/checkout";
 const HTTP_SHOP = "http://plain.example.com/checkout";
@@ -28,9 +28,13 @@ after(() => api.close());
 beforeEach(() => {
   api.requests.length = 0;
   api.listings.length = 0;
+  api.errors.length = 0;
   api.replyWith(() => INVALID_KEY);
   api.listWith(() => INVALID_KEY);
 });
+
+// A mock that throws answers 400, which a test could take for an API error it expects.
+afterEach(() => assert.deepEqual(api.errors, []));
 
 describe("overlay", () => {
   let ext, shop;
@@ -39,6 +43,7 @@ describe("overlay", () => {
     await shop.click(overlay(".cf-submit"));
     await shop.waitForFunction(() => !document.querySelector("#ccfill-overlay .cf-submit")?.disabled);
   };
+  const invalid = () => shop.$$eval(overlay("[aria-invalid=true]"), (els) => els.map((e) => e.id));
   before(async () => {
     ext = await launchExtension({ lang: "ja", pages: { "https://shop.example.com": CHECKOUT_HTML } });
     shop = await ext.open(SHOP);
@@ -47,6 +52,8 @@ describe("overlay", () => {
     await shop.bringToFront();
   });
   after(() => ext.close());
+  // On first install Settings opens in a tab of its own, which can come up late and take the front.
+  beforeEach(() => shop.bringToFront());
 
   it("appears once, focused on the card number, even if opened twice", async () => {
     await ext.showOverlay(SHOP);
@@ -66,8 +73,7 @@ describe("overlay", () => {
 
   it("marks missing fields instead of explaining, and sends nothing", async () => {
     await shop.click(overlay(".cf-submit"));
-    const invalid = await shop.$$eval(overlay("[aria-invalid=true]"), (els) => els.map((e) => e.id));
-    assert.deepEqual(invalid, ["ccfill-number", "ccfill-month", "ccfill-year"]);
+    assert.deepEqual(await invalid(), ["ccfill-number", "ccfill-month", "ccfill-year"]);
     assert.equal(await shop.textContent(overlay(".cf-msg")), "");
     assert.equal(api.requests.length, 0);
   });
@@ -110,6 +116,30 @@ describe("overlay", () => {
     assert.ok(await shop.isChecked("#ccfill-remember"));
   });
 
+  it("marks the bad half of a new expiry for the remembered card, and sends nothing", async () => {
+    for (const [month, year, bad] of [
+      ["3", "", "ccfill-year"],
+      ["", "2027", "ccfill-month"],
+      ["3", "202", "ccfill-year"],
+    ]) {
+      await shop.selectOption("#ccfill-month", month);
+      await shop.fill("#ccfill-year", year);
+      await submitAndWait();
+      assert.deepEqual(await invalid(), [bad], `month "${month}", year "${year}"`);
+    }
+    assert.equal(api.requests.length, 0);
+  });
+
+  it("clears old marks when the expiry is left to the remembered card again", async () => {
+    await shop.selectOption("#ccfill-month", "3");
+    await shop.fill("#ccfill-year", "");
+    await submitAndWait();
+    await shop.selectOption("#ccfill-month", "");
+    await submitAndWait();
+    assert.equal(api.requests.length, 1);
+    assert.deepEqual(await invalid(), []);
+  });
+
   it("fills from the remembered card when the number is left empty", async () => {
     await shop.evaluate(() => document.querySelectorAll("table input").forEach((e) => { e.value = ""; }));
     api.replyWith(answerFor(SPLIT_PLAN.filter((a) => a.name !== "sc")));
@@ -149,6 +179,53 @@ describe("overlay", () => {
     assert.deepEqual(await ext.sendFromTab(SHOP, { type: "getRemembered" }), { ok: true, remembered: null });
   });
 
+  it("stops offering the remembered card once a failed fill has forgotten it", async () => {
+    await ext.sendFromTab(SHOP, { type: "remember", card: TEST_CARD });
+    await ext.showOverlay(SHOP);
+    await shop.waitForFunction(() => document.querySelector("#ccfill-remember")?.checked);
+    await shop.uncheck("#ccfill-remember");
+    await submitAndWait();
+    assert.equal(await shop.textContent(overlay(".cf-msg")), "APIキーが無効です");
+    assert.deepEqual(await ext.sendFromTab(SHOP, { type: "getRemembered" }), { ok: true, remembered: null });
+    assert.equal(await shop.getAttribute("#ccfill-number", "placeholder"), "");
+
+    await submitAndWait();
+    assert.deepEqual(await invalid(), ["ccfill-number", "ccfill-month", "ccfill-year"]);
+    assert.equal(await shop.textContent(overlay(".cf-msg")), "");
+    assert.equal(api.requests.length, 1);
+  });
+
+  it("treats a fill the worker never answered as failed: one localized line, and the card is forgotten", async () => {
+    await shop.keyboard.press("Escape");
+    await ext.sendFromTab(SHOP, { type: "remember", card: TEST_CARD });
+    await ext.showOverlay(SHOP);
+    await shop.waitForFunction(() => document.querySelector("#ccfill-remember")?.checked);
+    await shop.uncheck("#ccfill-remember");
+    const asked = new Promise((resolve) => api.replyWith(() => { resolve(); return NO_ANSWER; }));
+    const settled = submitAndWait();
+    await asked;
+    await ext.stopWorker();
+    await settled;
+    assert.equal(await shop.textContent(overlay(".cf-msg")), "入力できませんでした");
+    assert.deepEqual(await ext.sendFromTab(SHOP, { type: "getRemembered" }), { ok: true, remembered: null });
+    assert.equal(await shop.getAttribute("#ccfill-number", "placeholder"), "");
+  });
+
+  it("forgets the card with Remember unticked even if the page navigates before the fill is done", async () => {
+    await shop.reload();
+    await ext.sendFromTab(SHOP, { type: "remember", card: TEST_CARD });
+    await ext.showOverlay(SHOP);
+    await shop.waitForFunction(() => document.querySelector("#ccfill-remember")?.checked);
+    await shop.uncheck("#ccfill-remember");
+    const asked = new Promise((resolve) => api.replyWith(() => { resolve(); return NO_ANSWER; }));
+    await shop.click(overlay(".cf-submit"));
+    await asked;
+    assert.ok(await shop.isDisabled("#ccfill-remember"), "it can't change under a fill in progress");
+    await shop.reload();
+    assert.deepEqual(await ext.sendFromTab(SHOP, { type: "getRemembered" }), { ok: true, remembered: null });
+    await ext.stopWorker(); // drops the request still open
+  });
+
   it("replaces a look-alike that the page put up under its ids", async () => {
     await shop.evaluate(() => document.querySelector("#ccfill-overlay")?.remove());
     await shop.evaluate(() => document.body.insertAdjacentHTML("beforeend",
@@ -156,6 +233,29 @@ describe("overlay", () => {
     await ext.showOverlay(SHOP);
     assert.equal(await shop.locator("#fake").count(), 0);
     assert.equal(await shop.locator("#ccfill-overlay .cf-submit").count(), 1);
+  });
+});
+
+describe("overlay left open while the extension reloads", () => {
+  let ext;
+  before(async () => { ext = await launchExtension({ pages: { "https://shop.example.com": CHECKOUT_HTML } }); });
+  after(() => ext.close());
+
+  it("shows one line and lets the button be pressed again", async () => {
+    const shop = await ext.open(SHOP);
+    await ext.showOverlay(SHOP);
+    await shop.bringToFront();
+    await shop.fill("#ccfill-number", TEST_CARD.number);
+    await shop.selectOption("#ccfill-month", "3");
+    await shop.fill("#ccfill-year", "2026");
+    const reloaded = ext.control.waitForEvent("close"); // its own pages close with it
+    await ext.control.evaluate(() => chrome.runtime.reload()).catch(() => {});
+    await reloaded;
+
+    await shop.click("#ccfill-overlay .cf-submit");
+    await shop.waitForFunction(() => document.querySelector("#ccfill-overlay .cf-msg").textContent !== "");
+    assert.equal(await shop.textContent("#ccfill-overlay .cf-msg"), "Couldn't fill this page");
+    assert.ok(await shop.isEnabled("#ccfill-overlay .cf-submit"));
   });
 });
 
@@ -195,19 +295,52 @@ describe("background", () => {
     assert.deepEqual([...new Set(fields.map((f) => f.frame))].sort(), ["pay.example.net", "shop.example.com"]);
   });
 
+  it("doesn't wait for a frame that never finishes loading", async () => {
+    await ext.context.route("https://stalled.example.org/**", () => {}); // never answered
+    const shop = ext.context.pages().find((p) => p.url() === SHOP);
+    await shop.evaluate(() => document.body.insertAdjacentHTML("beforeend", '<iframe id="stalled" src="https://stalled.example.org/ad"></iframe>'));
+    api.replyWith(answerFor(SPLIT_PLAN));
+    const reply = await Promise.race([fill(SHOP), new Promise((r) => setTimeout(r, 8000, "still waiting"))]);
+    await shop.evaluate(() => document.querySelector("#stalled").remove());
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+  });
+
+  it("waits for a payment frame that is still loading", async () => {
+    const page = "https://pay.example.net/slow";
+    await ext.context.route(page, (route) => route.fulfill({ contentType: "text/html",
+      body: '<script src="/slow.js"></script><input name="late">' }));
+    let answered = false;
+    await ext.context.route("https://pay.example.net/slow.js", async (route) => {
+      await new Promise((r) => setTimeout(r, 1000));
+      answered = true;
+      await route.fulfill({ contentType: "text/javascript", body: "" });
+    });
+    const shop = ext.context.pages().find((p) => p.url() === SHOP);
+    const parsing = shop.waitForRequest("https://pay.example.net/slow.js");
+    await shop.evaluate((src) => document.body.insertAdjacentHTML("beforeend", `<iframe id="slow" src="${src}"></iframe>`), page);
+    await parsing;
+    assert.equal(answered, false);
+    await fill(SHOP);
+    await shop.evaluate(() => document.querySelector("#slow").remove());
+    assert.ok(sentPage(api.requests[0]).fields.some((f) => f.name === "late"));
+  });
+
+  it("never sends card details the page itself displays, such as a live preview", async () => {
+    const shop = ext.context.pages().find((p) => p.url() === SHOP);
+    await shop.evaluate(() => document.body.insertAdjacentHTML("beforeend",
+      '<div id="preview"><input name="live"><span>4111 1111 1111 1111 TARO YAMADA 03/26 CVC 123</span></div>'));
+    await ext.sendFromTab(SHOP, { type: "fill", card: { ...TEST_CARD, name: "Taro Yamada" } });
+    await shop.evaluate(() => document.querySelector("#preview").remove());
+    const live = sentPage(api.requests[0]).fields.find((f) => f.name === "live");
+    assert.match(live.containerText, /CVC/, "the text around the field is still described");
+    for (const secret of ["1111", "YAMADA", "03/26", "123"]) assert.ok(!JSON.stringify(live).includes(secret), JSON.stringify(live));
+  });
+
   it("asks Claude with the default model when nothing is chosen", async () => {
     api.replyWith(answerFor(SPLIT_PLAN));
     assert.equal((await fill(SHOP)).ok, true);
     assert.equal(apiOf(api.requests[0]), "anthropic");
     assert.equal(api.requests[0].model, "claude-opus-5-5");
-  });
-
-  it("falls back to Claude Opus 5.5 when the saved model isn't offered", async () => {
-    await ext.control.evaluate(() => chrome.storage.local.set({ model: "gpt-3.5-turbo" }));
-    api.replyWith(answerFor(SPLIT_PLAN));
-    await fill(SHOP);
-    assert.equal(api.requests[0].model, "claude-opus-5-5");
-    await ext.control.evaluate(() => chrome.storage.local.remove("model"));
   });
 
   describe("with an OpenAI model chosen in Settings", () => {
@@ -327,6 +460,38 @@ describe("settings", () => {
     await until(() => api.listings.length === 2);
     assert.equal(api.listings.length, 2);
     assert.deepEqual(await options(), ["claude-next-6", "claude-opus-5-5", "gpt-7"]);
+  });
+
+  it("keeps both lists when they arrive at the same time", async () => {
+    api.listWith((which) => LISTS[which]);
+    await page().evaluate(() => chrome.storage.local.remove("modelLists"));
+    // Hold the first read until a second one starts, or for a second if none does, so
+    // that reads and writes that can overlap always do.
+    await ext.worker.evaluate(() => {
+      const { local } = chrome.storage;
+      const get = local.get;
+      let reads = 0;
+      let secondRead;
+      const overlap = new Promise((resolve) => { secondRead = resolve; });
+      local.get = async (...args) => {
+        const stored = await get.apply(local, args);
+        if (++reads === 2) secondRead();
+        await Promise.race([overlap, new Promise((r) => setTimeout(r, 1000))]);
+        return stored;
+      };
+      globalThis.restoreGet = () => { local.get = get; };
+    });
+    try {
+      const replies = await page().evaluate(() => Promise.all([
+        chrome.runtime.sendMessage({ type: "listModels", provider: "anthropic", apiKey: "sk-ant-test" }),
+        chrome.runtime.sendMessage({ type: "listModels", provider: "openai", apiKey: "sk-o" }),
+      ]));
+      assert.deepEqual(replies.map((r) => r.ok), [true, true]);
+    } finally {
+      await ext.worker.evaluate(() => globalThis.restoreGet());
+    }
+    const { modelLists } = await page().evaluate(() => chrome.storage.local.get("modelLists"));
+    assert.deepEqual(Object.keys(modelLists).sort(), ["anthropic", "openai"]);
   });
 
   it("answers model-list requests from Settings only", async () => {

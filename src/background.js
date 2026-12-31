@@ -1,8 +1,9 @@
 import { collectFields, fillFields } from "./page-functions.js";
-import { planAssignments, listModels, buildFillItems, FillError } from "./planner.js";
+import { planAssignments, listModels, buildFillItems, hideCard, FillError } from "./planner.js";
 import { PROVIDERS, SETTINGS_KEYS, activeSettings } from "./constants.js";
 
 const BADGE_MS = 2500;
+const FRAMES_LOAD_MS = 3000;
 // Defined only in the test build (build.mjs --test), which talks to a local mock API.
 const API_BASE_URLS = typeof __TEST_API_BASE_URLS__ === "undefined" ? {} : __TEST_API_BASE_URLS__;
 const t = (key, subs) => chrome.i18n.getMessage(key, subs) || key;
@@ -73,7 +74,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   switch (msg?.type) {
     case "fill":
-      return reply(fillTab(tabId, msg.card, msg.useRemembered));
+      return reply(fillTab(tabId, msg.card, msg));
     case "getRemembered":
       return reply(getRemembered());
     case "remember":
@@ -87,13 +88,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
+// Settings asks for both providers at once. Their lists share one storage entry, so it is
+// updated one at a time; otherwise one list would overwrite the other.
+let modelListsQueue = Promise.resolve();
+
 // Fetches the provider's current models with the key typed in Settings and keeps them, so
 // new models are offered without an update of the extension.
 async function refreshModels(provider, apiKey) {
   if (!PROVIDERS[provider] || !apiKey) throw new FillError("errNoKey");
   const models = await listModels({ provider, apiKey, baseURL: API_BASE_URLS[provider] });
-  const { modelLists = {} } = await chrome.storage.local.get("modelLists");
-  await chrome.storage.local.set({ modelLists: { ...modelLists, [provider]: models } });
+  const saved = modelListsQueue.then(async () => {
+    const { modelLists = {} } = await chrome.storage.local.get("modelLists");
+    await chrome.storage.local.set({ modelLists: { ...modelLists, [provider]: models } });
+  });
+  modelListsQueue = saved.catch(() => {}); // a failed save must not block the next one
+  await saved;
   return models;
 }
 
@@ -109,13 +118,17 @@ async function getRemembered() {
   return { remembered: card ? { last4: card.number.slice(-4) } : null };
 }
 
-async function fillTab(tabId, typed, useRemembered) {
+async function fillTab(tabId, typed, { useRemembered, forget }) {
+  // With "Remember" unticked, forget the card before anything slow or that can fail: the
+  // page may navigate, or this worker stop, before the fill is done.
+  const { card: saved } = await chrome.storage.session.get("card");
+  if (forget) await chrome.storage.session.remove("card");
+
   const { provider, apiKey, model } = activeSettings(await chrome.storage.local.get(SETTINGS_KEYS));
   if (!apiKey) throw new FillError("errNoKey");
 
   let card = typed;
   if (useRemembered) {
-    const { card: saved } = await chrome.storage.session.get("card");
     if (!saved) throw new FillError("errNoRemembered");
     // What was typed this time (expiry, CVC, name) wins over what was remembered.
     const typedValues = Object.fromEntries(Object.entries(typed).filter(([, v]) => v !== "" && v !== undefined));
@@ -127,9 +140,16 @@ async function fillTab(tabId, typed, useRemembered) {
 
   // 1. Describe the fields in every frame we may enter: the page itself (activeTab), plus
   //    payment frames from other sites when that option is allowed in Settings.
+  //    A payment frame may still be loading, so give the frames a moment, but no more: one
+  //    stuck ad frame would otherwise block the fill for as long as it hangs.
+  await Promise.race([
+    chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => {} }).catch(() => {}),
+    new Promise((resolve) => setTimeout(resolve, FRAMES_LOAD_MS)),
+  ]);
   const runToken = crypto.randomUUID();
   const frameResults = await chrome.scripting.executeScript({
     target: { tabId, allFrames: true },
+    injectImmediately: true,
     func: collectFields,
     args: [runToken],
   });
@@ -149,7 +169,7 @@ async function fillTab(tabId, typed, useRemembered) {
     baseURL: API_BASE_URLS[provider],
     model,
     pageHost: new URL(tab.url).host,
-    fields: fields.map(({ frameId, localId, ...described }) => described),
+    fields: hideCard(fields.map(({ frameId, localId, ...described }) => described), card),
   });
   if (assignments.length === 0) throw new FillError("errNoCardFields");
 
@@ -160,6 +180,7 @@ async function fillTab(tabId, typed, useRemembered) {
   for (const [frameId, items] of itemsByFrame) {
     const [filled] = await chrome.scripting.executeScript({
       target: { tabId, frameIds: [frameId] },
+      injectImmediately: true,
       func: fillFields,
       args: [runToken, items.map(({ frameId: _, ...item }) => item)],
     });

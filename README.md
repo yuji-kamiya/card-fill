@@ -14,7 +14,7 @@ Requires Node.js 22 or later.
 ```
 npm install
 npm run build      # dist/  → load unpacked from chrome://extensions or edge://extensions
-npm test           # unit tests, then the browser tests against dist-test/
+npm test           # builds dist-test/, then runs the unit and browser tests together
 npm run package    # release/card-fill-<version>.zip for store upload
 npm run icons      # re-render PNG icons from src/icons/icon.svg
 ```
@@ -23,14 +23,14 @@ The version lives in `package.json` only; the build writes it into the manifest.
 
 ## How it works
 1. **The form** (`src/overlay.js`). The toolbar button injects a small card form into the page itself. Browsers don't offer saved cards on extension pages or in iframes of them (confirmed on Edge 158), so the form isn't one of those. It resets the page's CSS with `all: revert` and asks common session-replay tools not to record it.
-2. **Describing the page** (`collectFields` in `src/page-functions.js`). Each visible field in each frame we may enter is described: labels, table-row heading, attributes, nearby text, select options. Hidden, see-through, tiny and off-screen fields are skipped. The collected elements are kept in the extension's isolated world under a random per-run token, and nothing is written into the page's DOM. A page therefore can't redirect a fill by planting, moving or copying markers onto a decoy field.
-3. **Asking the AI** (`src/planner.js`). The descriptions and hostnames go to Anthropic's Claude (Messages API) or OpenAI's GPT (Responses API, with `store: false`), depending on the model chosen in Settings. Both answer with the same JSON schema: a `field_id → role` map. The card number is split across the boxes locally. Settings fetches each provider's current models with its key (`listModels`), so new models appear without an update: Claude models that support structured outputs, and OpenAI's GPT text models (picked by name, since OpenAI's list has no capabilities). Until a key is entered, the starting list in `src/constants.js` is shown. Each Claude request asks only for what that model supports (low effort, a fallback model on refusal).
+2. **Describing the page** (`collectFields` in `src/page-functions.js`). Each visible field in each frame we may enter is described: labels, table-row heading, attributes, nearby text, select options. Hidden, fully see-through, tiny, collapsed and off-screen fields are skipped, but fields below the fold of a scroll box are not. The collected elements are kept in the extension's isolated world under a random per-run token, and nothing is written into the page's DOM. A page therefore can't redirect a fill by planting, moving or copying markers onto a decoy field.
+3. **Asking the AI** (`src/planner.js`). Details of the card being filled that the page displays as text (a live preview) are blanked out first (`hideCard`). The descriptions and hostnames go to Anthropic's Claude (Messages API) or OpenAI's GPT (Responses API, with `store: false`), depending on the model chosen in Settings. Both answer with the same JSON schema: a `field_id → role` map. The card number is split across the boxes locally. Settings fetches each provider's current models with its key (`listModels`), so new models appear without an update: Claude models that support structured outputs, and OpenAI's GPT text models (picked by name, since OpenAI's list has no capabilities). Until a key is entered, the starting list in `src/constants.js` is shown. Each Claude request asks only for what that model supports (low effort, a fallback model on refusal).
 4. **Filling** (`fillFields`). Values are set with native setters and input/change events, so React/Vue forms notice. Nothing is filled on non-https frames, into a field that has been removed or hidden since, where a value would have to be cut short, or where there is no value (for example an untyped CVC).
 
 ## Privacy
 - Card Fill never sends the card number, expiry, security code or name anywhere. Only field descriptions and hostnames go to the chosen AI service, Anthropic or OpenAI.
 - The form is part of the shop's page, so that page can see what you type into it, just as it sees its own card fields. That is why a remembered card is never put into the form.
-- "Remember" keeps the number, expiry and name in memory (`storage.session`) until the browser closes. The security code is never kept. A remembered number stays in the extension: the form shows only its last four digits.
+- "Remember" keeps the number, expiry and name in memory (`storage.session`) until the browser closes. The security code is never kept. The form shows only the last four digits of a remembered number; the full number goes from the extension into the shop's fields when you click Fill.
 - Each API key is stored in `storage.local` and only sent to its own API (`api.anthropic.com` or `api.openai.com`).
 
 Full policy: [store/privacy-policy.html](store/privacy-policy.html).
@@ -50,7 +50,7 @@ Full policy: [store/privacy-policy.html](store/privacy-policy.html).
   - locale keys
 - `test/browser/page-functions.test.mjs`: field description and filling on a real DOM
   - hidden-field cases
-  - decoy and forged tags
+  - decoy fields and forged run tokens
   - option and year formats
   - values too long to fit
   - http refusal

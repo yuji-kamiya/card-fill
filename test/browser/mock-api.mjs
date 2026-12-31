@@ -39,6 +39,9 @@ export const INVALID_KEY = {
   body: { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } },
 };
 
+/** As a reply: leaves the request open, like a stalled network. */
+export const NO_ANSWER = Symbol("no answer");
+
 /** Each API's model list, as GET /v1/models returns it. */
 export const MODEL_LISTS = {
   anthropic: (models) => ({ data: models, has_more: false, first_id: models[0]?.id ?? null, last_id: models.at(-1)?.id ?? null }),
@@ -46,7 +49,7 @@ export const MODEL_LISTS = {
 };
 
 /**
- * Starts the mock on the build's port. `reply(request)` returns { status, body } or a body.
+ * Starts the mock on the build's port. `reply(request)` returns { status, body }, a body or NO_ANSWER.
  * Every request body is kept in `requests` for assertions.
  * Model lists (GET /v1/models) are answered by `listWith(api => body)` and counted in
  * `listings` as { api, key }.
@@ -54,6 +57,7 @@ export const MODEL_LISTS = {
 export async function startMockApi(port = MOCK_API_PORT) {
   const requests = [];
   const listings = [];
+  const errors = []; // thrown by reply or list; the tests check it stays empty
   let reply = () => INVALID_KEY;
   let list = () => INVALID_KEY;
   const server = createServer((req, res) => {
@@ -66,29 +70,48 @@ export async function startMockApi(port = MOCK_API_PORT) {
       const api = req.headers["anthropic-version"] ? "anthropic" : "openai";
       const key = (req.headers.authorization ?? "").replace(/^Bearer /, "") || req.headers["x-api-key"];
       listings.push({ api, key });
-      send(res, list(api));
+      answerWith(res, errors, () => list(api));
       return;
     }
     let raw = "";
     req.on("data", (chunk) => { raw += chunk; });
     req.on("end", () => {
-      const request = JSON.parse(raw || "{}");
-      requests.push(request);
-      send(res, reply(request));
+      answerWith(res, errors, () => {
+        const request = JSON.parse(raw || "{}");
+        requests.push(request);
+        return reply(request);
+      });
     });
   });
   await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
   return {
     requests,
     listings,
+    errors,
     replyWith: (fn) => { reply = fn; },
     listWith: (fn) => { list = fn; },
-    close: () => new Promise((resolve) => server.close(resolve)),
+    close: () => new Promise((resolve) => {
+      server.close(resolve);
+      server.closeAllConnections(); // close() alone waits for requests still open
+    }),
   };
 }
 
+/** Sends what `answer` returns. If it throws, prints the error and answers 400: the SDKs retry a 500. */
+function answerWith(res, errors, answer) {
+  try {
+    send(res, answer());
+  } catch (error) {
+    console.error("Mock API:", error);
+    errors.push(String(error));
+    send(res, { status: 400, body: { error: { type: "mock_error", message: String(error) } } });
+  }
+}
+
 function send(res, answer) {
+  if (answer === NO_ANSWER) return;
   // { status, body } sets the HTTP status; anything else is the body (OpenAI bodies have a "status" of their own).
   const { status = 200, body = answer } = typeof answer.status === "number" && "body" in answer ? answer : {};
-  res.writeHead(status, { ...CORS, "content-type": "application/json" }).end(JSON.stringify(body));
+  const json = JSON.stringify(body); // before the headers go out, in case it throws
+  res.writeHead(status, { ...CORS, "content-type": "application/json" }).end(json);
 }

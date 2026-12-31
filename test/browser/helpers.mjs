@@ -15,14 +15,27 @@ export const html = (body) => ({ contentType: "text/html; charset=utf-8", body }
 export const callInPage = (page, fn, ...args) =>
   page.evaluate(`(${fn.toString()})(...${JSON.stringify(args)})`);
 
-/** A plain browser page (no extension) showing `body` at `url`. */
+// Fail well before the runner's --test-timeout, so the error names the step that got stuck.
+const STEP_TIMEOUT_MS = 10_000;
+
+// Launching Chromium is the slow part, so a test file launches it once.
+let browser;
+
+/**
+ * A plain browser page (no extension) showing `body` at `url`, in a context of its own.
+ * A file that uses this must call closeBrowser() in a top-level after().
+ */
 export async function openPage(url, body = CHECKOUT_HTML) {
-  const browser = await chromium.launch();
-  const page = await browser.newPage();
+  browser ??= await chromium.launch();
+  const context = await browser.newContext();
+  context.setDefaultTimeout(STEP_TIMEOUT_MS);
+  const page = await context.newPage();
   await page.route(`${new URL(url).origin}/**`, (route) => route.fulfill(html(body)));
   await page.goto(url);
-  return { page, close: () => browser.close() };
+  return { page, close: () => context.close() };
 }
+
+export const closeBrowser = () => browser?.close();
 
 /**
  * Chromium with the test build of the extension (dist-test/), which has host access to
@@ -35,6 +48,7 @@ export async function launchExtension({ lang = "en", pages = {} } = {}) {
     headless: false,
     args: ["--headless=new", `--lang=${lang}`, `--disable-extensions-except=${ext}`, `--load-extension=${ext}`],
   });
+  context.setDefaultTimeout(STEP_TIMEOUT_MS);
   for (const [origin, body] of Object.entries(pages)) {
     await context.route(`${origin}/**`, (route) => route.fulfill(html(body)));
   }
@@ -47,6 +61,7 @@ export async function launchExtension({ lang = "en", pages = {} } = {}) {
 
   return {
     context,
+    worker,
     control,
     open: async (url) => {
       const page = await context.newPage();
@@ -67,6 +82,13 @@ export async function launchExtension({ lang = "en", pages = {} } = {}) {
       });
       return result;
     }, { url, message }),
+    /** Stops the background worker, as Chrome does when a message goes unanswered for too long. */
+    stopWorker: async () => {
+      const cdp = await context.newCDPSession(control);
+      await cdp.send("ServiceWorker.enable");
+      await cdp.send("ServiceWorker.stopAllWorkers");
+      await cdp.detach();
+    },
     close: () => context.close(),
   };
 }

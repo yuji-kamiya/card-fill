@@ -67,9 +67,6 @@
   "errNoRemembered": {
     "message": "記憶したカードがありません"
   },
-  "errNoTab": {
-    "message": "入力先のページが見つかりません"
-  },
   "errNoFields": {
     "message": "このページに入力欄がありません"
   },

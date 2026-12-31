@@ -203,9 +203,13 @@
   root.addEventListener("keydown", (e) => { if (e.key === "Escape") removeOverlay(); });
 
   const showMsg = (text) => { msg.textContent = text; };
+  // Looked up now: chrome.i18n throws once the extension is updated or reloaded.
+  const busyText = t("busy");
+  const failedText = t("errGeneric");
   const setBusy = (busy) => {
     submit.disabled = busy;
-    submit.replaceChildren(...(busy ? [el("span", { class: "cf-spin" }), el("span", { text: t("busy") })] : [submitText]));
+    remember.disabled = busy; // the fill in progress already acts on it
+    submit.replaceChildren(...(busy ? [el("span", { class: "cf-spin" }), el("span", { text: busyText })] : [submitText]));
   };
 
   // Show the number in groups of four (autofill and typing both land here).
@@ -246,10 +250,12 @@
     let expYear = year.value.trim();
     if (/^\d{2}$/.test(expYear)) expYear = `20${expYear}`;
 
-    // Mark bad fields instead of explaining.
+    // Mark bad fields instead of explaining. A remembered card has its own expiry, but once
+    // part of a new one is typed, the rest is needed too.
+    for (const control of [number, month, year]) control.removeAttribute("aria-invalid");
     const bad = [];
-    if (!useRemembered) {
-      if (digits.length < MIN_DIGITS || digits.length > MAX_DIGITS) bad.push(number);
+    if (!useRemembered && (digits.length < MIN_DIGITS || digits.length > MAX_DIGITS)) bad.push(number);
+    if (!useRemembered || month.value || expYear) {
       if (!month.value) bad.push(month);
       if (!/^\d{4}$/.test(expYear)) bad.push(year);
     }
@@ -261,8 +267,7 @@
 
     // With a remembered card, anything typed here (a newer expiry, the CVC, the name)
     // takes precedence over what was remembered.
-    const typedExpiry = month.value && /^\d{4}$/.test(expYear)
-      ? { expMonth: Number(month.value), expYear: Number(expYear) } : {};
+    const typedExpiry = month.value ? { expMonth: Number(month.value), expYear: Number(expYear) } : {};
     const card = useRemembered
       ? { ...typedExpiry, cvc: cvc.value.trim(), name: name.value.trim() }
       : { number: digits, ...typedExpiry, cvc: cvc.value.trim(), name: name.value.trim() };
@@ -270,15 +275,29 @@
     setBusy(true);
     let res;
     try {
-      res = await send({ type: "fill", card, useRemembered });
-      if (!remember.checked) await send({ type: "forget" });
-      else if (!useRemembered) await send({ type: "remember", card });
+      res = await send({ type: "fill", card, useRemembered, forget: !remember.checked });
     } catch (err) {
-      res = { ok: false, error: String(err?.message || err) };
+      // The background worker was stopped before it answered: a failed fill like any other.
+      console.error("Card Fill: no answer to fill", String(err?.message || err));
+    }
+    try {
+      if (!remember.checked) {
+        // An answered fill has forgotten the card already. Asking again could remove one that
+        // another tab has saved since.
+        const forgot = res ? { ok: true } : await send({ type: "forget" });
+        // The form may stay open, so stop offering a card that is gone.
+        if (forgot?.ok) {
+          remembered = null;
+          number.placeholder = "";
+        }
+      } else if (!useRemembered) await send({ type: "remember", card });
+    } catch (err) {
+      console.error("Card Fill: could not update the remembered card", String(err?.message || err));
+      res = undefined;
     }
     setBusy(false);
 
-    if (!res?.ok) return showMsg(res?.error || t("errGeneric"));
+    if (!res?.ok) return showMsg(res?.error || failedText);
     if (res.results.some((r) => r.reason === "insecure")) return showMsg(t("errNotSecure"));
     const missed = [...new Set(res.results.filter((r) => !r.ok).map((r) => t(ROLE_KEY[r.role])))];
     if (missed.length === 0) return removeOverlay();

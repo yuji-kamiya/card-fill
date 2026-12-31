@@ -1,7 +1,7 @@
 // These two functions run inside the page (every frame), injected with
 // chrome.scripting.executeScript({ func, args }). They are serialized, so each must be
 // fully self-contained: no imports and no references to outer variables. That is why
-// the small visibility check appears in both.
+// the visibility check appears in both.
 //
 // The collected elements are kept in the extension's isolated world (a JavaScript scope
 // the page can't see or change, which lasts between injections), keyed by a random
@@ -26,17 +26,74 @@ export function collectFields(runToken) {
 
   const clean = (s, n) => (s || "").replace(/\s+/g, " ").trim().slice(0, n);
 
+  // True if the field sits in a collapsed box that hides its contents, or where no scrolling
+  // can reach. Being scrolled out of view doesn't count: the person can scroll to it.
+  const isCutAway = (el) => {
+    const containsFixed = (s) =>
+      [s.transform, s.translate, s.rotate, s.scale, s.perspective, s.filter, s.backdropFilter].some((v) => v && v !== "none")
+      || /transform|translate|rotate|scale|perspective|filter/.test(s.willChange);
+    let position = "static"; // of the box whose containing block we are looking for
+    let sizesKnown = true;
+    let { left, right, top, bottom } = el.getBoundingClientRect();
+    for (let node = el; node; node = node.assignedSlot || node.parentElement || node.parentNode?.host) {
+      const s = getComputedStyle(node);
+      if (s.display === "contents") continue; // has no box
+      if (node === el) {
+        position = s.position;
+        continue;
+      }
+      // Off-screen content-visibility:auto boxes measure 0 until scrolled near, and so may their parents.
+      if (s.contentVisibility === "auto" && !el.checkVisibility({ contentVisibilityAuto: true })) sizesKnown = false;
+
+      // Overflow only clips what the box contains; fixed and absolute boxes can escape it.
+      const isInline = s.display === "inline"; // overflow and transforms don't apply
+      const escapes = (position === "fixed" || (position === "absolute" && s.position === "static"))
+        && (isInline || !containsFixed(s));
+      if (!escapes) {
+        position = s.position;
+        // The overflow of <html> goes to the viewport, or <body>'s if <html> has none, so their
+        // own size says nothing.
+        const isRoot = node === document.documentElement
+          || (node === document.body && getComputedStyle(document.documentElement).overflowX === "visible");
+        if (!isInline && !isRoot && sizesKnown) {
+          if (s.overflowX !== "visible" && node.clientWidth < MIN_SIZE_PX) return true;
+          if (s.overflowY !== "visible" && node.clientHeight < MIN_SIZE_PX) return true;
+        }
+        // A scroll box can bring in what lies in its scroll area. From there on, its own place
+        // counts. overflow:hidden doesn't: only scripts can scroll it.
+        if (!isInline && !isRoot) {
+          const box = node.getBoundingClientRect();
+          const scale = box.width / node.offsetWidth || 1; // under zoom, rects and scroll sizes differ
+          if (/auto|scroll/.test(s.overflowX)) {
+            const view = box.left + node.clientLeft;
+            const start = view - Math.max(node.scrollLeft, 0) * scale;
+            if (right <= start || (sizesKnown && left >= start + node.scrollWidth * scale)) return true;
+            left = view;
+            right = view + node.clientWidth * scale;
+          }
+          if (/auto|scroll/.test(s.overflowY)) {
+            const view = box.top + node.clientTop;
+            const start = view - Math.max(node.scrollTop, 0) * scale;
+            if (bottom <= start || (sizesKnown && top >= start + node.scrollHeight * scale)) return true;
+            top = view;
+            bottom = view + node.clientHeight * scale;
+          }
+        }
+      }
+      // Open modals and popovers are drawn above the page, outside their ancestors.
+      if (node.matches(":modal, :popover-open")) break;
+    }
+    const docW = Math.max(document.documentElement.scrollWidth, innerWidth);
+    const docH = Math.max(document.documentElement.scrollHeight, innerHeight);
+    return right + scrollX <= 0 || bottom + scrollY <= 0 || left + scrollX >= docW || top + scrollY >= docH;
+  };
+
   // Anything a person can't see is skipped: hidden (also through a parent), see-through,
-  // tiny, or pushed off the page. Pages sometimes plant such fields to harvest autofill.
+  // tiny, cut away, or pushed off the page. Pages sometimes plant such fields to harvest autofill.
   const isVisible = (el) => {
     if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const r = el.getBoundingClientRect();
-    if (r.width < MIN_SIZE_PX || r.height < MIN_SIZE_PX) return false;
-    const docW = Math.max(document.documentElement.scrollWidth, innerWidth);
-    const docH = Math.max(document.documentElement.scrollHeight, innerHeight);
-    const left = r.left + scrollX;
-    const top = r.top + scrollY;
-    return left + r.width > 0 && top + r.height > 0 && left < docW && top < docH;
+    return r.width >= MIN_SIZE_PX && r.height >= MIN_SIZE_PX && !isCutAway(el);
   };
 
   // Text of the sibling nodes right before / after the element (e.g. "-", "/20", "(月 / 年)").
@@ -65,6 +122,13 @@ export function collectFields(runToken) {
     const row = cell.closest("tr");
     const head = row?.querySelector("th") || (row && row.cells[0] !== cell ? row.cells[0] : null);
     return head && head !== cell ? clean(head.innerText, TEXT_LIMIT.short) : "";
+  };
+
+  // innerText is slow on big pages, and many fields can share a parent: read each parent once.
+  const containerTexts = new Map();
+  const containerText = (parent) => {
+    if (!containerTexts.has(parent)) containerTexts.set(parent, clean(parent?.innerText, TEXT_LIMIT.container));
+    return containerTexts.get(parent);
   };
 
   const controls = [...document.querySelectorAll("input, select")].filter((el) => {
@@ -97,7 +161,7 @@ export function collectFields(runToken) {
       rowLabel: rowLabel(el),
       textBefore: siblingText(el, "before"),
       textAfter: siblingText(el, "after"),
-      containerText: clean(el.parentElement?.innerText, TEXT_LIMIT.container),
+      containerText: containerText(el.parentElement),
     };
     if (el instanceof HTMLSelectElement) {
       field.optionCount = el.options.length;
@@ -118,7 +182,7 @@ export function collectFields(runToken) {
 /**
  * Fills fields that collectFields found in the same run (same `runToken`).
  * Empty values are reported, not written.
- * Each item: { localId, role, value } plus { month, year } for exp_month / exp_year.
+ * Each item: { localId, role, value } plus { month, year } for the expiry roles.
  * @returns {Array<{ localId: string, role: string, ok: boolean, reason?: string }>}
  */
 export function fillFields(runToken, items) {
@@ -128,15 +192,70 @@ export function fillFields(runToken, items) {
   if (location.protocol !== "https:") return items.map((item) => result(item, false, "insecure"));
 
   const MIN_SIZE_PX = 4;
+  // Same checks as in collectFields: the form may have changed since.
+  const isCutAway = (el) => {
+    const containsFixed = (s) =>
+      [s.transform, s.translate, s.rotate, s.scale, s.perspective, s.filter, s.backdropFilter].some((v) => v && v !== "none")
+      || /transform|translate|rotate|scale|perspective|filter/.test(s.willChange);
+    let position = "static"; // of the box whose containing block we are looking for
+    let sizesKnown = true;
+    let { left, right, top, bottom } = el.getBoundingClientRect();
+    for (let node = el; node; node = node.assignedSlot || node.parentElement || node.parentNode?.host) {
+      const s = getComputedStyle(node);
+      if (s.display === "contents") continue; // has no box
+      if (node === el) {
+        position = s.position;
+        continue;
+      }
+      // Off-screen content-visibility:auto boxes measure 0 until scrolled near, and so may their parents.
+      if (s.contentVisibility === "auto" && !el.checkVisibility({ contentVisibilityAuto: true })) sizesKnown = false;
+
+      // Overflow only clips what the box contains; fixed and absolute boxes can escape it.
+      const isInline = s.display === "inline"; // overflow and transforms don't apply
+      const escapes = (position === "fixed" || (position === "absolute" && s.position === "static"))
+        && (isInline || !containsFixed(s));
+      if (!escapes) {
+        position = s.position;
+        // The overflow of <html> goes to the viewport, or <body>'s if <html> has none, so their
+        // own size says nothing.
+        const isRoot = node === document.documentElement
+          || (node === document.body && getComputedStyle(document.documentElement).overflowX === "visible");
+        if (!isInline && !isRoot && sizesKnown) {
+          if (s.overflowX !== "visible" && node.clientWidth < MIN_SIZE_PX) return true;
+          if (s.overflowY !== "visible" && node.clientHeight < MIN_SIZE_PX) return true;
+        }
+        // A scroll box can bring in what lies in its scroll area. From there on, its own place
+        // counts. overflow:hidden doesn't: only scripts can scroll it.
+        if (!isInline && !isRoot) {
+          const box = node.getBoundingClientRect();
+          const scale = box.width / node.offsetWidth || 1; // under zoom, rects and scroll sizes differ
+          if (/auto|scroll/.test(s.overflowX)) {
+            const view = box.left + node.clientLeft;
+            const start = view - Math.max(node.scrollLeft, 0) * scale;
+            if (right <= start || (sizesKnown && left >= start + node.scrollWidth * scale)) return true;
+            left = view;
+            right = view + node.clientWidth * scale;
+          }
+          if (/auto|scroll/.test(s.overflowY)) {
+            const view = box.top + node.clientTop;
+            const start = view - Math.max(node.scrollTop, 0) * scale;
+            if (bottom <= start || (sizesKnown && top >= start + node.scrollHeight * scale)) return true;
+            top = view;
+            bottom = view + node.clientHeight * scale;
+          }
+        }
+      }
+      // Open modals and popovers are drawn above the page, outside their ancestors.
+      if (node.matches(":modal, :popover-open")) break;
+    }
+    const docW = Math.max(document.documentElement.scrollWidth, innerWidth);
+    const docH = Math.max(document.documentElement.scrollHeight, innerHeight);
+    return right + scrollX <= 0 || bottom + scrollY <= 0 || left + scrollX >= docW || top + scrollY >= docH;
+  };
   const isVisible = (el) => {
     if (!el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
     const r = el.getBoundingClientRect();
-    if (r.width < MIN_SIZE_PX || r.height < MIN_SIZE_PX) return false;
-    const docW = Math.max(document.documentElement.scrollWidth, innerWidth);
-    const docH = Math.max(document.documentElement.scrollHeight, innerHeight);
-    const left = r.left + scrollX;
-    const top = r.top + scrollY;
-    return left + r.width > 0 && top + r.height > 0 && left < docW && top < docH;
+    return r.width >= MIN_SIZE_PX && r.height >= MIN_SIZE_PX && !isCutAway(el);
   };
   const digitsOf = (s) => parseInt(String(s).replace(/\D/g, ""), 10);
   const pad2 = (n) => String(n).padStart(2, "0");
@@ -149,10 +268,27 @@ export function fillFields(runToken, items) {
     el.dispatchEvent(new Event("change", { bubbles: true }));
   };
 
+  // The number a text shows, if all numbers in it agree: "3月", "03 - March", "1月 (1)", "1: 1".
+  const soleNumber = (s) => {
+    const numbers = (s.normalize("NFKC").match(/\d+/g) || []).map(Number);
+    return numbers.length > 0 && numbers.every((n) => n === numbers[0]) ? numbers[0] : NaN;
+  };
+
+  const pickMonth = (options, month) => {
+    // Text first: it is what the person sees, while values may count from 0. Options with
+    // an empty value are placeholders, whose text can hold a number too ("全12か月").
+    const byText = options.find((o) => o.value !== "" && soleNumber(o.text) === month);
+    if (byText) return byText;
+    const values = options.map((o) => (o.value.trim().startsWith("-") ? NaN : soleNumber(o.value)));
+    // Without a 12 the values count from 0, so they would give the wrong month.
+    if (!values.includes(12)) return undefined;
+    return options[values.indexOf(month)];
+  };
+
   const pickOption = (select, item) => {
     const options = [...select.options];
+    if (item.role === "exp_month") return pickMonth(options, item.month);
     const firstMatch = (matches) => options.find((o) => matches(o.value)) || options.find((o) => matches(o.text));
-    if (item.role === "exp_month") return firstMatch((s) => digitsOf(s) === item.month);
     if (item.role === "exp_year") return firstMatch((s) => digitsOf(s) === item.year || digitsOf(s) === item.year % 100);
     return options.find((o) => o.value === item.value || o.text.trim() === item.value);
   };
@@ -164,8 +300,17 @@ export function fillFields(runToken, items) {
       const twoDigit = input.maxLength === 2 || (/YY/.test(placeholder) && !/YYYY/.test(placeholder));
       return twoDigit ? pad2(item.year % 100) : String(item.year);
     }
+    // <input type="month"> takes only this format, whatever it displays.
+    if (input.type === "month" && (item.role === "exp_mmyy" || item.role === "exp_mmyyyy")) {
+      return `${item.year}-${pad2(item.month)}`;
+    }
     // "MM/YY" in a 4-character box: drop the slash.
     if (item.role === "exp_mmyy" && input.maxLength === 4) return item.value.replace("/", "");
+    // Likewise "MM/YYYY" in 6 characters, but only where the box says the month comes first.
+    if (item.role === "exp_mmyyyy" && input.maxLength === 6) {
+      const placeholder = (input.getAttribute("placeholder") || "").normalize("NFKC").trim();
+      if (/^(MM|月)/i.test(placeholder)) return item.value.replace("/", "");
+    }
     return item.value;
   };
 
@@ -189,6 +334,8 @@ export function fillFields(runToken, items) {
     el.focus();
     setValue(el, value);
     el.dispatchEvent(new Event("blur"));
+    // Some inputs drop what they can't hold (type=number and "03/26"). A reformatted value is fine.
+    if (el.value === "") return result(item, false, "rejected");
     return result(item, true);
   });
 }

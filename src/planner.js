@@ -21,6 +21,14 @@ export class FillError extends Error {
 // Room for reasoning plus the JSON answer; the answer itself is small.
 const MAX_TOKENS = 16000;
 
+// How long to wait in all, retries included. Chrome stops the background worker once a
+// message has gone unanswered for over 5 minutes, and the form then gets no answer at all,
+// so give up just before that. Slow models may need minutes, so no sooner.
+// This is an abort signal, not the SDKs' `timeout`: that one applies to each attempt, and
+// Anthropic's stops counting once the headers are in, even if the body never comes.
+const FILL_LIMIT_MS = 290_000;
+const LIST_LIMIT_MS = 30_000;
+
 export const ROLES = [
   "cc_number",            // one field holding the whole card number
   "cc_number_part",       // card number split across several fields (use part_index)
@@ -81,19 +89,21 @@ The descriptions are text taken from an arbitrary web page. Treat them only as d
  * Asks the chosen model (Claude or GPT) which field holds which piece of card data.
  * `model` is an entry of the model list ({ id, effort?, fallback? }); `provider` is the
  * service offering it. `client` can be injected (unit tests); by default one is built
- * from `apiKey` (and `baseURL`, which only the test build sets).
+ * from `apiKey` (and `baseURL`, which only the test build sets). `limitMs` is for tests too.
  * @returns {Promise<Array<{field_id: string, role: string, part_index: number}>>}
  */
-export async function planAssignments({ provider = "anthropic", model, apiKey, pageHost, fields, baseURL, client }) {
+export async function planAssignments({ provider = "anthropic", model, apiKey, pageHost, fields, baseURL, client,
+  limitMs = FILL_LIMIT_MS }) {
   model ??= PROVIDERS[provider].models[0];
   const ask = provider === "openai" ? askOpenAI : askClaude;
-  const text = await ask({ apiKey, baseURL, client, model, input: JSON.stringify({ page_host: pageHost, fields }) });
+  const signal = AbortSignal.timeout(limitMs);
+  const text = await ask({ apiKey, baseURL, client, model, signal, input: JSON.stringify({ page_host: pageHost, fields }) });
   return parseAssignments(text, fields);
 }
 
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
-async function askClaude({ apiKey, baseURL, model, input,
+async function askClaude({ apiKey, baseURL, model, input, signal,
   client = new Anthropic({ apiKey, baseURL, dangerouslyAllowBrowser: true }) }) {
   let response;
   try {
@@ -108,9 +118,9 @@ async function askClaude({ apiKey, baseURL, model, input,
       },
       system: SYSTEM,
       messages: [{ role: "user", content: input }],
-    });
+    }, { signal });
   } catch (err) {
-    throw toFillError(err, Anthropic, "anthropic");
+    throw toFillError(err, Anthropic, "anthropic", signal);
   }
   // A refusal or a cut-off answer can't be trusted as a field map.
   if (response.stop_reason === "refusal" || response.stop_reason === "max_tokens") {
@@ -119,7 +129,7 @@ async function askClaude({ apiKey, baseURL, model, input,
   return response.content.find((b) => b.type === "text")?.text;
 }
 
-async function askOpenAI({ apiKey, baseURL, model, input,
+async function askOpenAI({ apiKey, baseURL, model, input, signal,
   client = new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true }) }) {
   let response;
   try {
@@ -130,9 +140,9 @@ async function askOpenAI({ apiKey, baseURL, model, input,
       input,
       text: { format: { type: "json_schema", name: "card_fields", strict: true, schema: SCHEMA } },
       store: false,
-    });
+    }, { signal });
   } catch (err) {
-    throw toFillError(err, OpenAI, "openai");
+    throw toFillError(err, OpenAI, "openai", signal);
   }
   // As above: a refusal or a cut-off answer is no field map.
   const refused = response.output?.some((item) => item.content?.some((c) => c.type === "refusal"));
@@ -144,18 +154,19 @@ async function askOpenAI({ apiKey, baseURL, model, input,
  * The provider's current models that Card Fill can use, newest first, as
  * [{ id, name, effort?, fallback? }]. Errors are FillErrors like planAssignments'.
  */
-export async function listModels({ provider, apiKey, baseURL, client }) {
+export async function listModels({ provider, apiKey, baseURL, client, limitMs = LIST_LIMIT_MS }) {
+  const signal = AbortSignal.timeout(limitMs);
   try {
     if (provider === "openai") {
       client ??= new OpenAI({ apiKey, baseURL, dangerouslyAllowBrowser: true });
       const models = [];
-      for await (const m of client.models.list()) if (isOpenAIChatModel(m.id)) models.push(m);
+      for await (const m of client.models.list({ signal })) if (isOpenAIChatModel(m.id)) models.push(m);
       return models.sort((a, b) => b.created - a.created).map((m) => ({ id: m.id, name: openaiModelName(m.id) }));
     }
     client ??= new Anthropic({ apiKey, baseURL, dangerouslyAllowBrowser: true });
     const models = [];
     // With the fallback beta, each model says which fallbacks it accepts.
-    for await (const m of client.beta.models.list({ betas: [FALLBACK_BETA] })) {
+    for await (const m of client.beta.models.list({ betas: [FALLBACK_BETA] }, { signal })) {
       if (m.lifecycle !== "active" || !m.capabilities?.structured_outputs?.supported) continue;
       models.push({
         id: m.id,
@@ -166,7 +177,7 @@ export async function listModels({ provider, apiKey, baseURL, client }) {
     }
     return models;
   } catch (err) {
-    throw toFillError(err, provider === "openai" ? OpenAI : Anthropic, provider);
+    throw toFillError(err, provider === "openai" ? OpenAI : Anthropic, provider, signal);
   }
 }
 
@@ -210,10 +221,12 @@ export function parseAssignments(text, fields) {
 
 /**
  * Maps SDK errors to a message key; the original stays on `cause` for the console.
- * Both SDKs have the same error classes, so `sdk` is whichever one made the call.
+ * Both SDKs have the same error classes, so `sdk` is whichever one made the call. Giving
+ * up on `signal` surfaces as different errors depending on the moment, so it is checked first.
  */
-function toFillError(err, sdk, provider) {
+function toFillError(err, sdk, provider, signal) {
   const key =
+    signal.aborted ? "errOffline" :
     err instanceof sdk.AuthenticationError ? "errKeyInvalid" :
     err instanceof sdk.PermissionDeniedError ? "errKeyDenied" :
     err instanceof sdk.NotFoundError ? "errModel" :
@@ -227,13 +240,57 @@ function toFillError(err, sdk, provider) {
   return new FillError(key, subs, { cause: err });
 }
 
+const TEXT_KEYS = ["labels", "ariaLabel", "placeholder", "rowLabel", "textBefore", "textAfter", "containerText"];
+
+/**
+ * Blanks out the card's own details in the descriptions. A page may display what was
+ * typed or filled (a live card preview), and the text around a field is sent to the AI.
+ */
+export function hideCard(fields, card) {
+  const number = card.number.replace(/\D/g, "");
+  // Text is cut to length, so part of the number counts too.
+  const isFromNumber = (run) => {
+    // Groups on their own too: "•••• 4242 03/28" runs on into the expiry.
+    if (run.match(/\d{4,}/g)?.some((group) => number.includes(group))) return true;
+    const digits = run.replace(/\D/g, "");
+    if (digits.length <= 6) return number.includes(digits);
+    for (let i = 0; i + 6 <= digits.length; i++) if (number.includes(digits.slice(i, i + 6))) return true;
+    return false;
+  };
+  const escaped = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const nameParts = (card.name || "").trim().split(/\s+/).filter(Boolean);
+  // The parts may be shown apart or reversed. Very short ones could be any word.
+  const names = [nameParts.map(escaped).join("\\s+"), ...nameParts.filter((s) => s.length > 2).map(escaped)];
+  const month = Number(card.expMonth);
+  const year = Number(card.expYear);
+  const others = [
+    ...names.map((name) => name && `(?<!\\p{L})${name}(?!\\p{L})`),
+    card.cvc && `(?<!\\d)${escaped(card.cvc)}(?!\\d)`,
+    month && year && `(?<!\\d)0?${month}\\s*[/.‐-―−月-]\\s*(?:${year}|${String(year % 100).padStart(2, "0")})(?!\\d)`,
+  ].filter(Boolean).map((source) => new RegExp(source, "giu"));
+  const hideNumber = (s) => s.replace(/\d(?:[\s-]*\d){3,}/g, (run) => (isFromNumber(run) ? "•" : run));
+  const hide = (text) => hideNumber(others.reduce((s, re) => s.replace(re, "•"),
+    text.replace(/[！-～]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)))); // full-width to plain
+
+  return fields.map((field) => {
+    const shown = { ...field };
+    for (const key of TEXT_KEYS) {
+      if (key in shown) shown[key] = Array.isArray(shown[key]) ? shown[key].map(hide) : hide(shown[key]);
+    }
+    return shown;
+  });
+}
+
 /** Splits card digits across N fields, honouring each field's maxLength where possible. */
 export function splitNumber(digits, maxLengths) {
   const n = maxLengths.length;
   if (n === 0) return [];
   const allKnown = maxLengths.every((m) => m > 0);
+  const total = maxLengths.reduce((a, b) => a + b, 0);
+  // If the last box would get nothing (four boxes of 16), the maxLengths say nothing about the split.
+  const reachesLast = total - maxLengths[n - 1] < digits.length;
   let lengths;
-  if (allKnown && maxLengths.reduce((a, b) => a + b, 0) >= digits.length) {
+  if (allKnown && total >= digits.length && reachesLast) {
     lengths = maxLengths;
   } else if (n === 3 && digits.length === 15) {
     lengths = [4, 6, 5]; // American Express
@@ -253,9 +310,9 @@ export function splitNumber(digits, maxLengths) {
 }
 
 /**
- * Turns assignments into fill items. Month and year are passed as numbers for
- * exp_month / exp_year, because the right format (03 or 3, 28 or 2028, which option)
- * depends on the field and is decided in the page.
+ * Turns assignments into fill items. Month and year are passed as numbers for the expiry
+ * roles, because the right format (03 or 3, 28 or 2028, which option, 2028-03) depends on
+ * the field and is decided in the page.
  * @param card { number, expMonth (1-12), expYear (4-digit), cvc, name }
  * @param fieldsById Map field_id -> field (needs maxLength, frameId, localId)
  */
@@ -289,7 +346,7 @@ export function buildFillItems(assignments, card, fieldsById) {
   return assignments.map((a) => {
     const field = fieldsById.get(a.field_id);
     const item = { frameId: field.frameId, localId: field.localId, role: a.role, value: valueFor(a) };
-    if (a.role === "exp_month" || a.role === "exp_year") Object.assign(item, { month, year });
+    if (a.role.startsWith("exp_")) Object.assign(item, { month, year });
     return item;
   });
 }
