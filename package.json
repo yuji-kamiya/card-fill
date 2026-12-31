@@ -18,7 +18,7 @@
     "package": "node build.mjs --package",
     "build:test": "node build.mjs --test",
     "icons": "node scripts/render-icons.mjs",
-    "test": "node --test \"test/unit/**/*.test.mjs\" && node build.mjs --test && node --test --test-concurrency=1 \"test/browser/**/*.test.mjs\"",
+    "test": "node build.mjs --test && node --test --test-timeout=120000 \"test/**/*.test.mjs\"",
     "test:unit": "node --test \"test/unit/**/*.test.mjs\"",
     "store-assets": "node scripts/render-store-assets.mjs"
   },

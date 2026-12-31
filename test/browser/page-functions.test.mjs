@@ -3,7 +3,7 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { collectFields, fillFields } from "../../src/page-functions.js";
 import { buildFillItems } from "../../src/planner.js";
-import { openPage, callInPage } from "./helpers.mjs";
+import { openPage, closeBrowser, callInPage } from "./helpers.mjs";
 
 const TOKEN = "run1";
 const CARD = { number: "4111111111111111", expMonth: 3, expYear: 2026, cvc: "123", name: "TARO YAMADA" };
@@ -24,6 +24,8 @@ const SPLIT_PLAN = [
   { name: "ey", role: "exp_year", part_index: 0 },
   { name: "sc", role: "cvc", part_index: 0 },
 ];
+
+after(closeBrowser);
 
 describe("collectFields", () => {
   let page, close;

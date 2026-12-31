@@ -1,6 +1,6 @@
 // Settings shared by the build (test variant) and the browser tests.
 
-/** Port of the local mock of the Anthropic and OpenAI APIs (test/browser/mock-api.mjs). */
+/** Port of the local mock of the Anthropic and OpenAI APIs (test/browser/mock-api.mjs). Test files run in parallel, so only one may use it. */
 export const MOCK_API_PORT = 47321;
 const MOCK_API_BASE_URL = `http://127.0.0.1:${MOCK_API_PORT}`;
 /** Base URL per provider, as each SDK expects it (the OpenAI SDK's includes /v1). */

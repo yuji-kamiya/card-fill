@@ -14,7 +14,7 @@ Requires Node.js 22 or later.
 ```
 npm install
 npm run build      # dist/  → load unpacked from chrome://extensions or edge://extensions
-npm test           # unit tests, then the browser tests against dist-test/
+npm test           # builds dist-test/, then runs the unit and browser tests together
 npm run package    # release/card-fill-<version>.zip for store upload
 npm run icons      # re-render PNG icons from src/icons/icon.svg
 ```
