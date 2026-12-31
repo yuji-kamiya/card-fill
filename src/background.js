@@ -73,7 +73,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   switch (msg?.type) {
     case "fill":
-      return reply(fillTab(tabId, msg.card, msg.useRemembered));
+      return reply(fillTab(tabId, msg.card, msg));
     case "getRemembered":
       return reply(getRemembered());
     case "remember":
@@ -117,13 +117,17 @@ async function getRemembered() {
   return { remembered: card ? { last4: card.number.slice(-4) } : null };
 }
 
-async function fillTab(tabId, typed, useRemembered) {
+async function fillTab(tabId, typed, { useRemembered, forget }) {
+  // With "Remember" unticked, forget the card before anything slow or that can fail: the
+  // page may navigate, or this worker stop, before the fill is done.
+  const { card: saved } = await chrome.storage.session.get("card");
+  if (forget) await chrome.storage.session.remove("card");
+
   const { provider, apiKey, model } = activeSettings(await chrome.storage.local.get(SETTINGS_KEYS));
   if (!apiKey) throw new FillError("errNoKey");
 
   let card = typed;
   if (useRemembered) {
-    const { card: saved } = await chrome.storage.session.get("card");
     if (!saved) throw new FillError("errNoRemembered");
     // What was typed this time (expiry, CVC, name) wins over what was remembered.
     const typedValues = Object.fromEntries(Object.entries(typed).filter(([, v]) => v !== "" && v !== undefined));

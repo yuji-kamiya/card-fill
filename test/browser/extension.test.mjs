@@ -211,6 +211,21 @@ describe("overlay", () => {
     assert.equal(await shop.getAttribute("#ccfill-number", "placeholder"), "");
   });
 
+  it("forgets the card with Remember unticked even if the page navigates before the fill is done", async () => {
+    await shop.reload();
+    await ext.sendFromTab(SHOP, { type: "remember", card: TEST_CARD });
+    await ext.showOverlay(SHOP);
+    await shop.waitForFunction(() => document.querySelector("#ccfill-remember")?.checked);
+    await shop.uncheck("#ccfill-remember");
+    const asked = new Promise((resolve) => api.replyWith(() => { resolve(); return NO_ANSWER; }));
+    await shop.click(overlay(".cf-submit"));
+    await asked;
+    assert.ok(await shop.isDisabled("#ccfill-remember"), "it can't change under a fill in progress");
+    await shop.reload();
+    assert.deepEqual(await ext.sendFromTab(SHOP, { type: "getRemembered" }), { ok: true, remembered: null });
+    await ext.stopWorker(); // drops the request still open
+  });
+
   it("replaces a look-alike that the page put up under its ids", async () => {
     await shop.evaluate(() => document.querySelector("#ccfill-overlay")?.remove());
     await shop.evaluate(() => document.body.insertAdjacentHTML("beforeend",
@@ -218,6 +233,29 @@ describe("overlay", () => {
     await ext.showOverlay(SHOP);
     assert.equal(await shop.locator("#fake").count(), 0);
     assert.equal(await shop.locator("#ccfill-overlay .cf-submit").count(), 1);
+  });
+});
+
+describe("overlay left open while the extension reloads", () => {
+  let ext;
+  before(async () => { ext = await launchExtension({ pages: { "https://shop.example.com": CHECKOUT_HTML } }); });
+  after(() => ext.close());
+
+  it("shows one line and lets the button be pressed again", async () => {
+    const shop = await ext.open(SHOP);
+    await ext.showOverlay(SHOP);
+    await shop.bringToFront();
+    await shop.fill("#ccfill-number", TEST_CARD.number);
+    await shop.selectOption("#ccfill-month", "3");
+    await shop.fill("#ccfill-year", "2026");
+    const reloaded = ext.control.waitForEvent("close"); // its own pages close with it
+    await ext.control.evaluate(() => chrome.runtime.reload()).catch(() => {});
+    await reloaded;
+
+    await shop.click("#ccfill-overlay .cf-submit");
+    await shop.waitForFunction(() => document.querySelector("#ccfill-overlay .cf-msg").textContent !== "");
+    assert.equal(await shop.textContent("#ccfill-overlay .cf-msg"), "Couldn't fill this page");
+    assert.ok(await shop.isEnabled("#ccfill-overlay .cf-submit"));
   });
 });
 

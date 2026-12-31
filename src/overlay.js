@@ -203,9 +203,13 @@
   root.addEventListener("keydown", (e) => { if (e.key === "Escape") removeOverlay(); });
 
   const showMsg = (text) => { msg.textContent = text; };
+  // Looked up now: chrome.i18n throws once the extension is updated or reloaded.
+  const busyText = t("busy");
+  const failedText = t("errGeneric");
   const setBusy = (busy) => {
     submit.disabled = busy;
-    submit.replaceChildren(...(busy ? [el("span", { class: "cf-spin" }), el("span", { text: t("busy") })] : [submitText]));
+    remember.disabled = busy; // the fill in progress already acts on it
+    submit.replaceChildren(...(busy ? [el("span", { class: "cf-spin" }), el("span", { text: busyText })] : [submitText]));
   };
 
   // Show the number in groups of four (autofill and typing both land here).
@@ -271,14 +275,16 @@
     setBusy(true);
     let res;
     try {
-      res = await send({ type: "fill", card, useRemembered });
+      res = await send({ type: "fill", card, useRemembered, forget: !remember.checked });
     } catch (err) {
       // The background worker was stopped before it answered: a failed fill like any other.
       console.error("Card Fill: no answer to fill", String(err?.message || err));
     }
     try {
       if (!remember.checked) {
-        const forgot = await send({ type: "forget" });
+        // An answered fill has forgotten the card already. Asking again could remove one that
+        // another tab has saved since.
+        const forgot = res ? { ok: true } : await send({ type: "forget" });
         // The form may stay open, so stop offering a card that is gone.
         if (forgot?.ok) {
           remembered = null;
@@ -291,7 +297,7 @@
     }
     setBusy(false);
 
-    if (!res?.ok) return showMsg(res?.error || t("errGeneric"));
+    if (!res?.ok) return showMsg(res?.error || failedText);
     if (res.results.some((r) => r.reason === "insecure")) return showMsg(t("errNotSecure"));
     const missed = [...new Set(res.results.filter((r) => !r.ok).map((r) => t(ROLE_KEY[r.role])))];
     if (missed.length === 0) return removeOverlay();
