@@ -41,7 +41,7 @@ Card Fill
 - カード番号・有効期限・セキュリティコード・名義は、外部のAIサービスを含め、一切送信しません。入力は端末の中だけで行います
 - 外部のAIサービスであるAnthropicやOpenAIに送るのは、ラベルや属性など入力欄の説明と、ホスト名だけです
 - カード情報は保存しません。「記憶する」を選んだ場合のみ、ブラウザを閉じるまでメモリに保持します。セキュリティコードを記憶することはありません
-- httpsのページでのみ動作します。画面に見えない入力欄に入力することはありません
+- httpsのページでのみ動作します。非表示の入力欄や画面の外に置かれた入力欄は、入力の対象から外します
 
 ご利用には、ご自身のAnthropicまたはOpenAIのAPIキーが必要です。APIの利用料金は、ご自身のアカウントに請求されます。使うモデルは設定で選べます。
 
@@ -77,6 +77,6 @@ Privacy
 - Your card number, expiry, security code and name are never sent anywhere, including to the AI service. Filling happens on your device
 - Only a description of the form (field labels and attributes) and hostnames are sent to the AI service (Anthropic or OpenAI)
 - Card details are not stored. With "Remember" on, they stay in memory until the browser closes (never the security code)
-- Works only on https pages, and never fills fields you can't see
+- Works only on https pages, and skips hidden and off-screen fields
 
 Requires your own Anthropic or OpenAI API key. API usage is billed to your own account. Choose the model in Settings.
